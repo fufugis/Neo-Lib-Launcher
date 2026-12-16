@@ -6,7 +6,7 @@ This is the authoritative live queue. New user requests are appended here and re
 
 - [x] **Clean up redundant GitHub files (2026-12-17)** — Removed 41 superseded documents and assets. The history index points to the last complete snapshot. All 18 stock themes passed their manifest checks.
 - [x] **Synchronise ten release highlights in the app and on GitHub (2026-12-17)** — The current app entry and GitHub body match line for line. The browser test confirmed the latest five versions, default selection and all ten highlights.
-- [ ] **Publish the new Windows release and verify downloads (2026-12-17)**
+- [x] **Publish the new Windows release and verify downloads (2026-12-17)** — GitHub Actions run 49934033963 published v1.8.13 as Latest. The installer and portable downloads matched their checksums and contained the same app. The live update check offered the correct installer to v1.8.12.
 
 - [x] **Trace cover loading and framing throughout Lounge (2026-12-16)** — Found that the standalone Lounge could not call the Steam portrait lookup, received no cover protection flags and accepted the first decodable image regardless of quality. Traced shared covers across carousel, Wall, preview, guide and details.
 - [x] **Check cover quality and automatically recover sharper, better centred art (2026-12-16)** — Verified automatic repair on synthetic blurry, blocky, small, missing and padded artwork. Steam alternatives, player choices, frame resizing, restricted image hosts, reconnection and stale-load cancellation passed in isolated Chromium.

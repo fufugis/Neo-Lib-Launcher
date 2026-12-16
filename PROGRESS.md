@@ -1,5 +1,7 @@
 # NEO-LIB progress
 
+- **[v1.8.13 published](https://github.com/fufugis/Neo-Lib-Launcher/releases/tag/v1.8.13) (2026-12-17)** — Build `C134A2E2AFB5` from `3d4aa7c` passed [GitHub Windows checks](https://github.com/fufugis/Neo-Lib-Launcher/actions/runs/49934033963). Verified Latest, both stable downloads, checksums, identical app archives and update discovery from v1.8.12. The public installer's renderer showed all ten highlights during a simulated upgrade and saved acknowledgement. See [verification and pending installed checks](docs/WINDOWS_ACCEPTANCE.md).
+
 - **v1.8.13 release preparation (2026-12-17)** — Linked earlier release notes, checklists and planning documents to their original Git snapshot. Retired unused theme assets and moved artwork notes outside the packaged app. The Windows workflow reads NEWS_CHANGELOG.md from the tagged commit. All ten bullets match the first entry in the in-app history.
 - **Local verification** — All 38 prebuild steps passed. Production build and seven isolated checks passed for startup and settings, patch history, layout editing, library maintenance, manual imports, mascot positioning and update prompts. GitHub publication and installed acceptance are tracked separately in [Windows acceptance](docs/WINDOWS_ACCEPTANCE.md).
 

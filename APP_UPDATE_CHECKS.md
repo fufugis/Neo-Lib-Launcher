@@ -1,5 +1,13 @@
 # App release detection
 
+## v1.8.13 live verification, 17 December 2026
+
+The Electron checker returned the public [v1.8.13 installer](https://github.com/fufugis/Neo-Lib-Launcher/releases/download/v1.8.13/NEO-LIB-Setup.exe) when given v1.8.12. It reported no newer version for v1.8.13. The checker code is unchanged between these tags. The [stable installer link](https://github.com/fufugis/Neo-Lib-Launcher/releases/latest/download/NEO-LIB-Setup.exe) returned the verified installer. Automatic checks can use cached results for up to an hour.
+
+The Patch notes window reads bundled entries. The release workflow uses the tagged NEWS_CHANGELOG.md and verifies it against the newest entry. Run `node scripts/verify-update-prompt-browser.cjs --live` in desktop-app to check the previous and current versions after publication.
+
+The following sections record earlier releases.
+
 ## v1.8.7 preparation update, 2026-10-17
 
 The version-number blocker described in the earlier audit below is now resolved locally: package, renderer, versioned notes and built artifacts identify 1.8.7. Older 1.8.6 comparison and first-run upgrade-note tests pass. The release workflow uploads into a draft, verifies all four nonempty assets and only then publishes the stable release. Candidate DBC15379283B is built/inspected but not tagged, pushed or published; the published latest release remains 1.8.6. Existing-client startup/cache limits still apply.
