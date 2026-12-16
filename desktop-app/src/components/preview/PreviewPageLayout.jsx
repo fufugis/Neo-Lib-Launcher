@@ -17,7 +17,11 @@ export default function PreviewPageLayout({ blocks, savedLayout, onLayoutChange 
   const measuredWidth = React.useRef(baseWidth);
   const measuredInput = React.useRef(blocks);
   const intrinsicWidths = React.useRef({});
+  // Default layout is fluid. Only the editor and saved custom canvases
+  // need numeric geometry. Avoid mounting every game at 320px then reflowing.
+  const trackViewport = Boolean(saved || editor);
   React.useLayoutEffect(() => {
+    if (!trackViewport) return;
     const host = page.current;
     const sync = () => {
       const next = { width: Math.max(1, host.clientWidth), height: Math.max(1, host.clientHeight) };
@@ -26,7 +30,7 @@ export default function PreviewPageLayout({ blocks, savedLayout, onLayoutChange 
     sync();
     const observer = new ResizeObserver(sync); observer.observe(host);
     return () => observer.disconnect();
-  }, []);
+  }, [trackViewport]);
   React.useLayoutEffect(() => {
     const host = surface.current;
     if (!host || !saved) return undefined;
@@ -68,13 +72,16 @@ export default function PreviewPageLayout({ blocks, savedLayout, onLayoutChange 
       captured[element.dataset.previewSection] = { x: rect.left - base.left,
         y: rect.top - base.top, width: rect.width, height: rect.height };
     }
-    setEditor(previewLayoutDraft(captured, baseWidth, Math.max(viewport.height, surface.current.offsetHeight), saved));
+    const width = Math.max(320, host.clientWidth);
+    const height = Math.max(1, host.clientHeight);
+    setViewport({width, height});
+    setEditor(previewLayoutDraft(captured, width, Math.max(height, surface.current.offsetHeight), saved));
   };
   const editButton = <button type="button" disabled={!onLayoutChange} onClick={openEditor} aria-haspopup="dialog" style={{ position: 'absolute', top: 12, right: 12, zIndex: 40 }} data-testid="preview-edit-layout" className="absolute right-3 top-3 z-40 inline-flex items-center gap-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface)/0.92)] px-2.5 py-2 text-xs font-bold text-ink shadow-lg hover:border-[rgb(var(--accent)/0.7)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))]"><Move size={13} />Edit preview layout</button>;
   const box = id => <div className="preview-section relative" data-preview-section={id}>{!editor && blocks[id]}{id === 'hero' && editButton}</div>;
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="preview-page-layout">
     <div ref={page} className="preview-fit-viewport min-h-0 flex-1" data-testid="preview-layout-fit">
-      <div ref={surface} className="preview-fit-surface" style={{ width: baseWidth, height: saved ? fitted.height : undefined }}>
+      <div ref={surface} className="preview-fit-surface" style={{ width: saved ? baseWidth : '100%', height: saved ? fitted.height : undefined }}>
       {saved ? <div className="relative" style={{ height: fitted.height }} data-testid="preview-custom-canvas">
         {saved.order.map(id => <div key={id} data-preview-section={id} data-preview-kind={id} className="preview-custom-block" style={{ ...fitted.boxes[id], zIndex: saved.order.indexOf(id) + 1 }}>
           <div className="preview-section-content" style={{ zoom: previewContentSize(saved.contentSizes[id]) / 100, height: id === 'hero' ? (fitted.boxes[id].height - 2) / (previewContentSize(saved.contentSizes[id]) / 100) : undefined }}>{!editor && blocks[id]}</div>
@@ -82,9 +89,9 @@ export default function PreviewPageLayout({ blocks, savedLayout, onLayoutChange 
         </div>)}
       </div> : <>
         {box('hero')}
-        <div className="px-3 py-5 sm:px-4 sm:py-6"><section data-testid="game-text-panel" className="mx-auto w-full max-w-[1500px] rounded-2xl border border-[rgb(var(--border)/0.88)] bg-[rgb(var(--panel)/0.56)] p-4 backdrop-blur-md sm:p-6">
+        <div className="px-3 py-5 sm:px-4 sm:py-6"><section data-testid="game-text-panel" className="mx-auto w-full max-w-[1500px] rounded-2xl border border-[rgb(var(--border)/0.34)] bg-[rgb(var(--panel)/0.56)] p-4 backdrop-blur-md sm:p-6">
           {box('notices')}{box('details')}{box('capabilities')}
-          <div className="grid items-start gap-5" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))' }}>
+          <div className="grid items-start gap-7" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))' }}>
             <div className="min-w-0">{box('description')}<div className="mt-5">{box('source')}</div></div>
             <aside className="min-w-0">{box('media')}</aside>
           </div>

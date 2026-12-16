@@ -3,7 +3,7 @@ if(!process.versions.electron){const env={...process.env};delete env.ELECTRON_RU
 const {app,BrowserWindow,ipcMain}=require('electron');
 app.setPath('userData',fs.mkdtempSync(path.join(os.tmpdir(),'neolib-maintenance-')));
 app.whenReady().then(async()=>{
- const root=path.resolve(__dirname,'..'),preload=path.join(root,'electron/preload.js'),version=require('../package.json').version;
+ const root=path.resolve(process.env.NEOLIB_TEST_PACKAGE || path.join(__dirname,'..')),preload=path.join(root,'electron/preload.js'),version=require('../package.json').version;
  let library={games:[{id:'found',name:'Found game',exePath:'C:/Games/found.exe',categoryIds:[]},{id:'move',name:'Moved game',exePath:'C:/Games/gone.exe',categoryIds:[],playtime:23},{id:'remove',name:'Removed game',exePath:'C:/Games/gone2.exe',categoryIds:[]},{id:'offline',name:'Offline drive',exePath:'Z:/Games/gone.exe',categoryIds:[]},{id:'private',name:'Secret game',exePath:'C:/Games/gone3.exe',categoryIds:['private']}],tools:[{id:'tool',name:'Utility'}],categories:[{id:'private',name:'Secret',private:true,pinHash:'keep'}],toolCategories:[]};
  let settings={welcomeCompleted:true,firstRun:false,lastSeenVersion:version,tutorialSeen:true,ratingSystemVersion:2,graphicsSuggestionsVersion:1,gpuSetupVersion:1,soundsEnabled:false,theme:'synthwave'},saveAllowed=true;
  const calls=[],audits=[];
@@ -45,7 +45,16 @@ app.whenReady().then(async()=>{
  assert(library.games.some(game=>game.id==='private'));assert.equal(calls.includes('game:launch'),false);
  await click('[data-testid=wizard-modal] [data-testid=modal-close-btn]');
  await click('[data-testid=sidebar-rail-settings-menu-btn]');await click('[data-testid=sidebar-rail-settings-btn]');
+ await click('[data-testid=settings-nav-backup]');
  const count=library.games.length;
+ await click('[data-testid=settings-library-remove-categories]');
+ await type('REMOVE');await click('[data-testid=confirm-modal-confirm]');
+ assert(await run('!!document.querySelector("[data-testid=settings-library-category-pin-input]")'));
+ assert(await run('document.querySelector("[data-testid=settings-library-reset]").disabled'));
+ await click('[data-testid=settings-library-category-pin-prompt] > div:last-child button:last-child');
+ assert.deepEqual(library.categories.map(row=>row.id),['private']);
+ assert(await run('!document.querySelector("[data-testid=settings-library-category-pin-input]")'));
+ console.log('PASS: category PIN review blocks simultaneous reset, cancellation keeps private categories.');
  await click('[data-testid=settings-library-reset]');await click('[data-testid=confirm-modal-cancel]');assert.equal(library.games.length,count);
  const reset=async()=>{
    await click('[data-testid=settings-library-reset]');await type('RESET');await click('[data-testid=confirm-modal-confirm]');

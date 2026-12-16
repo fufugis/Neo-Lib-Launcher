@@ -85,10 +85,8 @@ export function TabPill({ label, icon, active, onClick, testid, big = false, bad
       {/* Live badge — pulses when there's unseen news; also visible when tab isn't active */}
       </span>
       {badge != null && badge > 0 && (
-        <motion.span
-          animate={{ scale: [1, 1.15, 1], opacity: [0.85, 1, 0.85] }}
-          transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute top-1.5 right-2 grid min-w-[16px] h-4 place-items-center rounded-full px-1 text-[9px] font-black text-white"
+        <span
+          className="library-news-badge absolute top-1.5 right-2 grid min-w-[16px] h-4 place-items-center rounded-full px-1 text-[9px] font-black text-white"
           style={{
             background: 'linear-gradient(135deg, #ff3b6b 0%, #ff6b95 100%)',
             boxShadow: '0 0 10px rgba(255,59,107,0.75)',
@@ -96,7 +94,7 @@ export function TabPill({ label, icon, active, onClick, testid, big = false, bad
           data-testid="tab-news-badge"
         >
           {badge > 99 ? '99+' : badge}
-        </motion.span>
+        </span>
       )}
       {active && (
         <motion.span

@@ -1,4 +1,10 @@
+import { isSpecialScene } from '../../themes/special-scenes.mjs';
+import { observeLoungeCover } from './observe-lounge-cover.mjs';
+import { usePageHidden } from '../../state/use-page-hidden.mjs';
 import React from 'react';
+import LoungeFilterRail from './LoungeFilterRail';
+import { loungeCardShift } from './lounge-widget-layout.mjs';
+import './lounge-cinema.css';
 import { ArrowLeft, CalendarDays, Clock3, Gamepad2, Grid2X2, Heart, History, House, ListFilter, Monitor, Moon, Music2, PanelsTopLeft, Play, Settings2, Sparkles, Trophy } from 'lucide-react';
 import { controllerFocusTargets, nextControllerFocus } from '../../input/controller-focus.mjs';
 import { applyWallFilter } from '../library/wall-filter-model.mjs';
@@ -48,20 +54,16 @@ const LoungeTopButton = React.forwardRef(function LoungeTopButton({ Icon, label,
 const CONSOLE_ACCENTS = Object.freeze({ atari2600: '255 147 91', c64: '185 149 255', nes: '255 94 105', snes: '191 150 255', n64: '108 214 120', gb: '176 204 130', gbc: '255 162 88', gba: '141 163 255', nds: '163 197 255', '3ds': '255 101 132', gamecube: '171 145 255', wii: '110 204 236', wiiu: '112 194 255', switch: '255 91 103', genesis: '154 185 255', dreamcast: '255 164 93', ps1: '120 177 255', ps2: '95 165 255', psp: '135 192 255', arcade: '255 197 90' });
 const FILTER_ACCENTS = Object.freeze({ wall: '151 171 255', browser: '98 213 255', all: '117 218 255', continue: '108 230 177', favorites: '255 128 175', recent: '174 145 255', week: '111 206 255', progress: '255 188 108', added: '132 220 190', most: '255 211 109', az: '163 191 255', visual: '130 235 201' });
 const LoungeThemeAmbience = React.memo(BgAmbience);
-const LoungeGameCard = React.memo(function LoungeGameCard({ game, layout, selected, distance, coverFrame, frameColor, updateAvailable, actions }) {
+const LoungeGameCard = React.memo(function LoungeGameCard({ game, layout, selected, distance, shift, coverScale, coverFrame, frameColor, updateAvailable, actions }) {
   const browser = layout === 'browser';
   const cardRef = React.useRef(null);
-  const [visible, setVisible] = React.useState(true);
-  React.useEffect(() => {
-    if (!browser || !window.IntersectionObserver) { setVisible(true); return undefined; }
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { root: cardRef.current?.closest('.lounge-browser-shelf'), rootMargin: '1000px' });
-    if (cardRef.current) observer.observe(cardRef.current);
-    return () => observer.disconnect();
-  }, [browser]);
-  const renderArtwork = !browser || visible || selected;
-  return <button ref={cardRef} data-lounge-card-visible={renderArtwork ? 'true' : 'false'} type="button" data-lounge-game data-lounge-game-id={game.id} data-lounge-cover-frame={browser ? coverFrame : undefined} data-lounge-frame-color={browser ? frameColor : undefined} data-lounge-selected={selected ? 'true' : undefined} data-lounge-distance={browser ? distance : undefined} aria-label={`Open Lounge details for ${game.name || 'Untitled game'}${updateAvailable ? ', possible update flagged' : ''}`} aria-current={selected ? 'true' : undefined} onFocus={() => actions.current.focus(game.id)} onClick={() => actions.current.open(game.id)} className={`lounge-game-card group relative overflow-hidden rounded-2xl border-2 text-left transition duration-200 focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-[rgb(var(--accent))] ${browser ? 'lounge-browser-card shrink-0' : 'w-full'} ${selected ? 'border-[rgb(var(--accent))] bg-[rgb(var(--accent)/0.18)]' : 'border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.84)] hover:border-[rgb(var(--accent)/0.65)]'}`}>
-    <span className={`relative block overflow-hidden bg-[rgb(var(--accent)/0.18)] ${browser ? '' : 'aspect-[2/3]'}`} style={browser ? { aspectRatio: 'var(--lounge-card-aspect, 1 / 1)' } : undefined}>{renderArtwork && <LoungeCover game={game} />}{updateAvailable && <span className="absolute right-2 top-2 rounded-lg bg-amber-300 px-2 py-1 text-xs font-bold text-black">Update flagged</span>}</span>
+  const [visible, setVisible] = React.useState(false);
+  React.useLayoutEffect(() => observeLoungeCover(cardRef.current, browser, setVisible), [browser]);
+  const renderArtwork = visible || selected || (browser && distance <= 2);
+  return <button ref={cardRef} data-lounge-card-visible={renderArtwork ? 'true' : 'false'} type="button" data-lounge-game data-lounge-game-id={game.id} data-lounge-cover-frame={browser ? coverFrame : undefined} data-lounge-frame-color={browser ? frameColor : undefined} data-lounge-selected={selected ? 'true' : undefined} data-lounge-distance={browser ? distance : undefined} style={browser ? { '--lounge-shift': shift + '%' } : undefined} aria-label={`Open Lounge details for ${game.name || 'Untitled game'}${updateAvailable ? ', possible update flagged' : ''}`} aria-current={selected ? 'true' : undefined} onFocus={() => actions.current.focus(game.id)} onClick={() => actions.current.open(game.id)} className={`lounge-game-card group relative overflow-hidden rounded-2xl border-2 text-left transition duration-200 focus-visible:outline focus-visible:outline-4 focus-visible:outline-offset-4 focus-visible:outline-[rgb(var(--accent))] ${browser ? 'lounge-browser-card shrink-0' : 'w-full'} ${selected ? 'border-[rgb(var(--accent))] bg-[rgb(var(--accent)/0.18)]' : 'border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.84)] hover:border-[rgb(var(--accent)/0.65)]'}`}>
+    <span className={`relative block overflow-hidden bg-[rgb(var(--accent)/0.18)] ${browser ? '' : 'aspect-[2/3]'}`} style={browser ? { aspectRatio: 'var(--lounge-card-aspect, 1 / 1)' } : undefined}>{renderArtwork && <><LoungeCover game={game} scale={coverScale} /><i aria-hidden="true" className="lounge-cover-light" /></>}{updateAvailable && <span className="absolute right-2 top-2 rounded-lg bg-amber-300 px-2 py-1 text-xs font-bold text-black">Update flagged</span>}</span>
     <span className="lounge-card-caption flex h-10 items-center justify-center overflow-hidden px-1.5 py-1 text-center" title={game.name}><span className="lounge-card-caption__text font-bold" style={{ fontSize: game.name?.length > 32 ? 10 : game.name?.length > 22 ? 11 : 12 }}>{game.name || 'Untitled game'}</span></span>
+    {renderArtwork && <i aria-hidden="true" className="lounge-focus-light" />}
     {browser && renderArtwork && <i className="lounge-card-frame" aria-hidden="true" />}
   </button>;
 });
@@ -84,7 +86,7 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
   const [guideOpen, setGuideOpen] = React.useState(() => normalizeLoungePreferences(initialPreferences).entryScreen === 'home');
   const [visualOpen, setVisualOpen] = React.useState(false);
   const [themesOpen, setThemesOpen] = React.useState(false);
-  const [pageVisible, setPageVisible] = React.useState(() => document.visibilityState !== 'hidden');
+  const pageVisible = !usePageHidden();
   const [audioFocused, setAudioFocused] = React.useState(() => document.hasFocus());
   const [ambienceError, setAmbienceError] = React.useState('');
   const [preferences, setPreferences] = React.useState(() => normalizeLoungePreferences(initialPreferences));
@@ -165,7 +167,7 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
   const consoleStatus = consoleStatuses.get(activeConsole.id) || { configured: false, emulatorConfigured: false, count: 0 };
   React.useEffect(() => {
     scrollLoungeStripToControl(surfaceRef.current?.querySelector('[data-lounge-filter][aria-pressed="true"]'));
-  }, [view]);
+  }, [view, preferences.quickLinks, preferences.specialTheme, zone]);
   const selected = shownGames.find((game) => game.id === selectedId) || shownGames[0] || null;
   const selectedIndex = shownGames.findIndex(game => game.id === selected?.id);
   React.useEffect(() => {
@@ -202,6 +204,7 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
     const shelf = shelfRef.current;
     if (!shelf || !selected) return;
     const centerSelection = () => {
+      if (!shelf.isConnected || shelf !== shelfRef.current) return;
       // Native focus/old hot-reload scroll positions must not compound the
       // composited translation. Input selects cards; only the track travels.
       shelf.scrollLeft = 0; shelf.scrollTop = 0;
@@ -209,36 +212,47 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
       if (!card) return;
       let geometry = carouselGeometry.current;
       if (!geometry) {
-      const vertical = window.getComputedStyle(shelf).flexDirection === 'column';
-      const viewport = vertical ? shelf.clientHeight : shelf.clientWidth;
-      const cardSize = vertical ? card.offsetHeight : card.offsetWidth;
-      const selectedScale = preferences.selectedGameScale / 100;
-      const edge = Math.max(12, (viewport - cardSize) / 2 + cardSize * (selectedScale - 1) / 2);
-      const crossAxisSize = vertical ? card.offsetWidth : card.offsetHeight;
-      const glowInset = renderPreferences.coverGlow === 'off' ? 20 : 72 * Math.max(1, selectedScale) * Math.sqrt(renderPreferences.coverGlowStrength / 100);
-      const clearance = carouselCrossAxisClearance(crossAxisSize, selectedScale, !vertical, glowInset);
-      const padding = vertical ? `${edge}px ${clearance.before}px` : `${clearance.before}px ${edge}px ${clearance.after}px`;
-      if (shelf.style.padding !== padding) shelf.style.padding = padding;
-      if (!vertical) {
-        const desiredOffset = Number(preferences.carouselVerticalOffset) || 0;
-        const browserTop = shelf.offsetParent?.getBoundingClientRect().top ?? 0;
-        // Glow clearance belongs to the scroll viewport, not the visible card
-        // baseline. Let that transparent tail extend below the screen so it
-        // cannot consume the slider's downward travel.
-        const unshiftedBottom = browserTop + shelf.offsetTop + shelf.offsetHeight - clearance.after;
-        const roomBelow = Math.max(0, Math.floor(window.innerHeight - 16 - unshiftedBottom));
-        const unshiftedTop = browserTop + shelf.offsetTop;
-        const roomAbove = Math.max(0, Math.floor(unshiftedTop - 16));
-        const appliedOffset = `${Math.max(-roomAbove, Math.min(desiredOffset, roomBelow))}px`;
-        if (shelf.style.getPropertyValue('--lounge-carousel-applied-offset') !== appliedOffset) shelf.style.setProperty('--lounge-carousel-applied-offset', appliedOffset);
-      }
-      const track = shelf.querySelector('.lounge-browser-track');
-      const offsets = [...shelf.querySelectorAll('[data-lounge-game]')].map(node => {
-        const trackOffset = node.offsetParent === track ? (vertical ? track.offsetTop : track.offsetLeft) : 0;
-        return trackOffset + (vertical ? node.offsetTop : node.offsetLeft);
-      });
-      geometry = { vertical, viewport, cardSize, offsets, maximum: Math.max(0, (offsets.at(-1) || 0) + cardSize + edge - viewport) };
-      carouselGeometry.current = geometry;
+        const vertical = window.getComputedStyle(shelf).flexDirection === 'column';
+        // Old centering padding can itself be wider than a resized viewport.
+        // Measure the available content independently of the previous track.
+        const browser = shelf.parentElement;
+        const viewport = vertical
+          ? browser.clientHeight - parseFloat(getComputedStyle(browser).paddingBottom)
+          : browser.closest('.lounge-main-content').clientWidth;
+        const cardSize = vertical ? card.offsetHeight : card.offsetWidth;
+        const selectedScale = preferences.selectedGameScale / 100;
+        const edge = Math.max(12, (viewport - cardSize) / 2 + cardSize * (selectedScale - 1) / 2);
+        const crossAxisSize = vertical ? card.offsetWidth : card.offsetHeight;
+        const glowInset = renderPreferences.coverGlow === 'off' ? 20 : 72 * Math.max(1, selectedScale) * Math.sqrt(renderPreferences.coverGlowStrength / 100);
+        const clearance = carouselCrossAxisClearance(crossAxisSize, selectedScale, !vertical, glowInset);
+        const padding = vertical ? `${edge}px ${clearance.before}px` : `${clearance.before}px ${edge}px ${clearance.after}px`;
+        if (shelf.style.padding !== padding) shelf.style.padding = padding;
+        // The glow may paint beyond the shelf, but its transparent bleed
+        // should never move the games or take height away from the hero.
+        const bleed = vertical ? '0px' : `${20 - clearance.after}px`;
+        if (shelf.style.getPropertyValue('--lounge-glow-bleed') !== bleed) shelf.style.setProperty('--lounge-glow-bleed', bleed);
+        if (!vertical) {
+          const desiredOffset = Number(preferences.carouselVerticalOffset) || 0;
+          const browserTop = shelf.offsetParent?.getBoundingClientRect().top ?? 0;
+          // Glow clearance belongs to the scroll viewport, not the visible card
+          // baseline. Let that transparent tail extend below the screen so it
+          // cannot consume the slider's downward travel.
+          const unshiftedBottom = browserTop + shelf.offsetTop + shelf.offsetHeight - clearance.after;
+          const topShelf = browser.dataset.shelfPosition === 'top';
+          const roomBelow = Math.max(0, Math.floor(window.innerHeight - 16 - unshiftedBottom));
+          const roomInBrowser = Math.max(0, Math.floor(browserTop + browser.clientHeight - unshiftedBottom - (topShelf ? 135 : 0)));
+          const firstPixel = shelf.offsetTop + clearance.before - crossAxisSize * (Math.max(1.2, selectedScale) - 1);
+          const roomAbove = Math.max(0, Math.floor(firstPixel - (topShelf ? 0 : 122)));
+          const appliedOffset = `${Math.max(-roomAbove, Math.min(desiredOffset, roomBelow, roomInBrowser))}px`;
+          if (shelf.style.getPropertyValue('--lounge-carousel-applied-offset') !== appliedOffset) shelf.style.setProperty('--lounge-carousel-applied-offset', appliedOffset);
+        }
+        const track = shelf.querySelector('.lounge-browser-track');
+        const offsets = [...shelf.querySelectorAll('[data-lounge-game]')].map(node => {
+          const trackOffset = node.offsetParent === track ? (vertical ? track.offsetTop : track.offsetLeft) : 0;
+          return trackOffset + (vertical ? node.offsetTop : node.offsetLeft);
+        });
+        geometry = { vertical, viewport, cardSize, offsets, maximum: Math.max(0, (offsets.at(-1) || 0) + cardSize + edge - viewport) };
+        carouselGeometry.current = geometry;
       }
       const { vertical, viewport, cardSize } = geometry;
       const target = centeredCarouselTarget(0, geometry.offsets[selectedIndex] ?? 0, 0, cardSize, viewport);
@@ -293,6 +307,7 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
     };
     recenterCarousel.current = centerSelection;
     centerSelection();
+    return () => { recenterCarousel.current = null; };
   }, [layout, selected?.id, preferences.shelfPosition, preferences.coverSize, preferences.gap, preferences.coverAspect, preferences.carouselShowTitles, preferences.shelfWidth, preferences.selectedGameScale, preferences.carouselVerticalOffset, preferences.stageHeight, preferences.motion, preferences.browseSort, renderPreferences.coverGlow, renderPreferences.coverGlowStrength, view, letter, zone, consoleId, shownGames.length, settingsOpen, soundOpen, visualOpen, themesOpen, guideOpen, consoleGamesOpen]);
   React.useLayoutEffect(() => {
     carouselGeometry.current = null;
@@ -300,6 +315,7 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
     const invalidate = () => { carouselGeometry.current = null; recenterCarousel.current?.(); };
     const observer = window.ResizeObserver ? new window.ResizeObserver(invalidate) : null;
     if (shelfRef.current) observer?.observe(shelfRef.current);
+    if (browserRef.current) observer?.observe(browserRef.current);
     window.addEventListener('resize', invalidate);
     return () => { observer?.disconnect(); window.removeEventListener('resize', invalidate); };
   }, [layout, preferences.shelfPosition, preferences.coverSize, preferences.gap, preferences.coverAspect, preferences.carouselShowTitles, preferences.shelfWidth, preferences.selectedGameScale, preferences.carouselVerticalOffset, preferences.stageHeight, preferences.motion, preferences.browseSort, renderPreferences.coverGlow, renderPreferences.coverGlowStrength, view, letter, zone, consoleId, shownGames, settingsOpen, soundOpen, visualOpen, themesOpen, guideOpen, consoleGamesOpen]);
@@ -352,7 +368,10 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
   const requestedTheme = preferences.specialTheme === 'theme' ? preferences.desktopThemeOverride : '';
   const effectiveTheme = requestedTheme && (stockThemeManifest(requestedTheme) || customThemeManifest(requestedTheme)) ? requestedTheme : theme;
   const loungeStyle = (customThemeManifest(effectiveTheme) || stockThemeManifest(effectiveTheme))?.lounge || {};
-  const themeLevel = themeSettings.effectsLevelByTheme?.[effectiveTheme] ?? themeSettings.effectsLevel ?? 2;
+  // Arcana and Citadel can be picked as desktop themes or directly as Lounge scenes.
+  const fxTheme = preferences.backdropMode === 'theme' && isSpecialScene(preferences.specialTheme)
+    ? preferences.specialTheme : effectiveTheme;
+  const themeLevel = themeSettings.effectsLevelByTheme?.[fxTheme] ?? themeSettings.effectsLevel ?? 2;
   const loungeLevel = preferences.motion === 'off' ? 0 : preferences.fxLevel !== 'theme' ? preferences.fxLevel : themeLevel === 0 ? 0 : Math.min(4, Math.max(0, themeLevel + (loungeStyle.fxBoost ?? 0)));
   const fxPreferences = React.useMemo(() => loungeEffectPreferences(preferences, loungeLevel), [preferences, loungeLevel]);
   const fxEnabled = !resting && !idlePowerSaving && pageVisible && loungeLevel > 0;
@@ -386,22 +405,18 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
     '--lounge-shelf-edge-opacity': preferences.shelfOpacity / 100 * 0.65,
     '--lounge-shelf-shadow-opacity': preferences.shelfOpacity / 100 * 0.16,
     '--lounge-preview-panel-opacity': preferences.previewPanelOpacity / 100,
-    '--lounge-preview-box-width': String(preferences.previewWidth) + '%',
-    '--lounge-preview-box-height': String(preferences.previewBoxHeight) + 'px',
-    '--lounge-preview-offset': String(preferences.previewVerticalOffset) + 'px',
     '--lounge-carousel-offset': String(preferences.carouselVerticalOffset) + 'px',
     '--lounge-selected-cover-scale': String(preferences.selectedGameScale / 100),
     '--lounge-preview-radius': String(preferences.previewCornerRadius) + 'px',
     '--lounge-preview-text-scale': preferences.previewTextScale / 100,
     '--lounge-preview-cover-scale': preferences.previewCoverScale / 100,
-    '--lounge-preview-justify': { left: 'flex-start', center: 'center', right: 'flex-end' }[preferences.previewPosition],
     '--lounge-art-opacity': loungeStyle.artOpacity ?? 0.75,
     '--lounge-card-lift': `${loungeStyle.cardLift ?? 4}px`,
     '--lounge-cover-size': `${preferences.coverSize}px`,
     '--lounge-card-gap': `${preferences.gap}px`,
     '--lounge-card-aspect': preferences.coverAspect === 'tall' ? '0.6 / 1' : '2 / 3',
     '--lounge-shelf-width': `${preferences.shelfWidth}px`,
-    '--lounge-side-cover-size': `${Math.min(preferences.coverSize, Math.floor((preferences.shelfWidth - 32) / 1.45))}px`,
+    '--lounge-side-cover-size': `${Math.min(preferences.coverSize, Math.floor((preferences.shelfWidth - 32) / Math.max(1.2, preferences.selectedGameScale / 100)))}px`,
     '--lounge-wall-cover-size': `${preferences.wallCoverSize}px`,
   };
   const changeLayout = (next) => {
@@ -442,11 +457,6 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
     };
     window.addEventListener('neolib:lounge-flush', flush);
     return () => { window.removeEventListener('neolib:lounge-flush', flush); flush(); };
-  }, []);
-  React.useEffect(() => {
-    const syncVisibility = () => setPageVisible(document.visibilityState !== 'hidden');
-    document.addEventListener('visibilitychange', syncVisibility);
-    return () => document.removeEventListener('visibilitychange', syncVisibility);
   }, []);
   React.useEffect(() => {
     const focus = () => setAudioFocused(true);
@@ -621,7 +631,12 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
   React.useEffect(() => {
     const browser = browserRef.current;
     if (!browser) return undefined;
-    const onWheel = event => { if (!event.target?.closest?.('[data-testid="lounge-widget-area"]')) scrollCarouselRef.current?.(event); };
+    const onWheel = event => {
+      if (event.target?.closest?.('[data-testid="lounge-widget-area"]')) return;
+      const copy = event.target?.closest?.('.lounge-stage-story, .lounge-stage-facts');
+      if (copy && copy.scrollHeight > copy.clientHeight + 1) return;
+      scrollCarouselRef.current?.(event);
+    };
     browser.addEventListener('wheel', onWheel, { passive: false });
     return () => browser.removeEventListener('wheel', onWheel);
   }, [layout, shownGames.length > 0, zone, consoleGamesOpen]);
@@ -656,7 +671,18 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
 
   cardActions.current.focus = id => { focusedGameId.current = id; selectGame(id); };
   cardActions.current.open = openDetails;
-  const coverButton = (game, index) => <LoungeGameCard key={game.id} game={game} layout={layout} selected={selected?.id === game.id} distance={layout === 'browser' ? Math.min(3, Math.abs(index - selectedIndex)) : undefined} coverFrame={preferences.coverFrame} frameColor={preferences.frameColor} updateAvailable={updateLedger[game.id]?.status === 'available'} actions={cardActions} />;
+  const pinned = zone === 'home' && preferences.specialTheme !== 'theme' ? preferences.quickLinks : [];
+  const filterButton = (id, label, Icon) => (
+    <button key={id} type="button" data-lounge-filter={id === 'visual' ? undefined : true}
+      aria-label={label} aria-pressed={id === 'visual' ? visualOpen : view === id}
+      onClick={() => id === 'visual' ? openVisual() : chooseView(id)}
+      className="lounge-top-choice lounge-filter-toggle lounge-nav-button"
+      style={{ '--lounge-icon-color': FILTER_ACCENTS[id] || '141 203 255' }}>
+      <Icon size={25} aria-hidden="true" />
+      <span className="lounge-top-choice__label" aria-hidden="true">{label}</span>
+    </button>
+  );
+  const coverButton = (game, index) => <LoungeGameCard key={game.id} game={game} coverScale={layout === 'browser' ? Math.max(1, preferences.selectedGameScale / 100) : 1} layout={layout} selected={selected?.id === game.id} distance={layout === 'browser' ? Math.min(3, Math.abs(index - selectedIndex)) : undefined} shift={layout === 'browser' ? loungeCardShift(index - selectedIndex, preferences.selectedGameScale) : 0} coverFrame={preferences.coverFrame} frameColor={preferences.frameColor} updateAvailable={updateLedger[game.id]?.status === 'available'} actions={cardActions} />;
 
   return <section ref={surfaceRef} data-testid="neo-lounge" data-controller-surface="lounge" data-lounge-zone={zone} data-theme={effectiveTheme} data-lounge-layout={layout} data-lounge-carousel-titles={preferences.carouselShowTitles ? 'true' : 'false'} data-lounge-scene={preferences.specialTheme} data-lounge-control-size={preferences.controlSize} data-lounge-motion={preferences.motion} data-lounge-fx={ambientFxEnabled ? 'on' : 'off'} data-lounge-cover-glow={renderPreferences.coverGlow} data-lounge-cover-frame={preferences.coverFrame} data-lounge-editing={editingOpen ? 'true' : undefined} data-lounge-paused={!pageVisible || resting ? 'true' : undefined} role="dialog" aria-modal="true" aria-busy={transitionBusy} aria-label="NEO Lounge" aria-describedby="lounge-control-help" onKeyDown={onKeyDown} onPointerDownCapture={() => { lastPointerDown.current = Date.now(); }} onFocusCapture={event => { const button = event.target.closest?.('button'); if (!button || button === lastFocusedControl.current) return; lastFocusedControl.current = button; if (!button.hasAttribute('data-lounge-game') && Date.now() - Math.max(lastPointerDown.current, lastAction.current) > 250) previewSound('move'); }} onClickCapture={event => { const button = event.target.closest?.('button'); if (!button || button.disabled || button.hasAttribute('data-lounge-sound-preview')) return; lastAction.current = Date.now(); previewSound(button.matches('[data-controller-close], [aria-label^="Dismiss"]') ? 'back' : button.matches('[data-lounge-game], .lounge-stage-action') ? 'explore' : 'confirm'); }} className="fixed inset-0 z-[9000] isolate flex flex-col overflow-hidden bg-[rgb(var(--surface))] text-ink" style={visualStyle}>
     <audio ref={ambienceAudioRef} src={ambienceUrl || undefined} loop preload="none" aria-hidden="true" onError={() => { if (ambienceUrl) setAmbienceError('This ambience file could not be played. Choose another MP3.'); }} />
@@ -665,8 +691,15 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
     {preferences.specialTheme === 'theme' && <LoungeThemeAmbience theme={effectiveTheme} settings={loungeThemeSettings} game={preferences.backdropMode === 'game' ? selected : null} resting={resting || idlePowerSaving || !pageVisible || editingOpen} particlesEnabled={preferences.particleStyle === 'theme'} loungeMode />}
     {ambientFxEnabled && <LoungeParticleLayer styleId={loungeParticleStyle} level={loungeLevel} motion={preferences.motion} amount={preferences.particleAmount} randomness={preferences.particleRandomness} color={preferences.particleColor} opacity={preferences.particleOpacity} size={preferences.particleSize} trail={preferences.particleTrail} glow={preferences.particleGlow} speed={preferences.particleSpeed} />}
     <div className="lounge-flow pointer-events-none absolute inset-0" aria-hidden="true" />
-    <header className="lounge-main-header relative z-30 flex shrink-0 flex-col items-start gap-2 border-b border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.86)] px-4 py-2 sm:px-8">
-      <div><p className="text-[10px] font-black uppercase tracking-[0.24em] text-[rgb(var(--accent))]">NEO Lounge</p><h1 className="text-lg font-bold sm:text-2xl">Your games, from the couch</h1>{resting && <span role="status" title={restReason} className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-[rgb(var(--accent)/0.45)] bg-[rgb(var(--panel)/0.8)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[rgb(var(--accent-2))]"><Moon size={12} aria-hidden="true" /> Rest active · background work paused</span>}</div>
+    <header className="lounge-main-header relative z-30 flex shrink-0 items-center gap-2 px-4 sm:px-8">
+      <div className="lounge-identity"><h1>
+        <svg viewBox="0 0 44 36" width="44" height="36" aria-hidden="true">
+          <path d="M0 32 11 4h8L8 32zm25 0L36 4h8L33 32z" fill="rgb(var(--accent-2))"/>
+          <path d="M11 4h8l14 28h-8z" fill="rgb(var(--accent))"/>
+        </svg>
+        <span>NEO</span> Lounge
+      </h1>{resting && <span role="status" title={restReason} className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-[rgb(var(--accent)/0.45)] bg-[rgb(var(--panel)/0.8)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[rgb(var(--accent-2))]"><Moon size={12} aria-hidden="true" /> Rest active · background work paused</span>}</div>
+      <LoungeControlHints controllerEnabled={controllerEnabled} zone={zone} />
       <nav aria-label="Lounge navigation" className="lounge-top-nav flex flex-wrap items-center gap-2">
         <LoungeTopButton ref={homeButtonRef} Icon={House} label="Home" accent="100 213 255" homeZone pressed={guideOpen} onClick={() => zone === 'emulator' ? chooseZone('home') : openGuide()} />
         <LoungeTopButton Icon={Settings2} label="Settings" accent="255 199 111" testId="lounge-settings-toggle" pressed={settingsOpen} onClick={openSettings} />
@@ -693,13 +726,26 @@ export default function NeoLounge({ games, retroProfiles = [], favoriteIds = EMP
           </nav>
           <button type="button" hidden tabIndex={-1} aria-hidden="true" data-lounge-console-step="right" onClick={() => chooseConsole(nextLoungeConsole(consoleId, 1, shownConsoles))} />
         </div></div>}
-      {zone === 'home' && preferences.specialTheme !== 'theme' && preferences.quickLinks.length > 0 && <nav aria-label="Lounge top shortcuts" className="lounge-scene-shortcuts relative z-10 mb-2 flex max-w-full shrink-0 items-center gap-2 overflow-x-auto py-2">{preferences.quickLinks.map(id => { const Icon = QUICK_LINK_ICONS[id]; return <button key={id} type="button" aria-label={LOUNGE_QUICK_LINKS[id]} aria-pressed={id === 'visual' ? visualOpen : view === id} onClick={() => id === 'visual' ? openVisual() : chooseView(id)} className="lounge-top-choice lounge-scene-shortcut lounge-nav-button" style={{ '--lounge-icon-color': FILTER_ACCENTS[id] || '141 203 255' }}><Icon size={25} aria-hidden="true" /><span className="lounge-top-choice__label" aria-hidden="true">{LOUNGE_QUICK_LINKS[id]}</span></button>; })}</nav>}
       <div className="lounge-toolbar mb-3 flex w-fit max-w-full self-start items-center gap-2 rounded-2xl border border-[rgb(var(--border)/0.78)] bg-[rgb(var(--panel)/0.6)] p-1.5">{zone === 'home' && <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Lounge layout">
         {[['wall', 'Wall'], ['browser', 'Game browser']].map(([id, label]) => <button key={id} type="button" data-lounge-layout-button aria-pressed={layout === id} onClick={() => changeLayout(id)} aria-label={label} className="lounge-top-choice lounge-mode-toggle lounge-nav-button" style={{ '--lounge-icon-color': FILTER_ACCENTS[id] }}>{id === 'wall' ? <Grid2X2 size={25} aria-hidden="true" /> : <PanelsTopLeft size={25} aria-hidden="true" />}<span className="lounge-top-choice__label" aria-hidden="true">{label}</span></button>)}
-      </div>}<nav aria-label="Lounge game filters" className="lounge-filter-strip flex min-w-0 flex-none max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap">{[['all', 'All games', Grid2X2], ['continue', 'Continue playing', Play], ['favorites', 'Favorites', Heart], ['recent', 'Recently played', History], ['week', 'Played this week', Clock3], ['progress', 'In progress', Play], ['added', 'Recently added', CalendarDays], ['most', 'Most played', Trophy]].filter(([id]) => showLoungeBrowseFilter(id, preferences.hiddenBrowseFilters, view === id)).map(([id, label, Icon]) => <button key={id} type="button" data-lounge-filter aria-label={label} aria-pressed={view === id} onClick={() => chooseView(id)} className="lounge-top-choice lounge-filter-toggle lounge-nav-button" style={{ '--lounge-icon-color': FILTER_ACCENTS[id] }}><Icon size={25} aria-hidden="true" /><span className="lounge-top-choice__label" aria-hidden="true">{label}</span></button>)}{showLoungeBrowseFilter('az', preferences.hiddenBrowseFilters, Boolean(letter) || jumpOpen) && <button type="button" onClick={openJump} aria-label={letter ? `Jump to letter, showing ${letter}` : 'Jump to a game letter'} aria-pressed={Boolean(letter)} className="lounge-top-choice lounge-filter-toggle lounge-nav-button" style={{ '--lounge-icon-color': FILTER_ACCENTS.az }}><ListFilter size={25} aria-hidden="true" /><span className="lounge-top-choice__label" aria-hidden="true">{letter ? `${letter} · ${shownGames.length}` : 'A–Z'}</span></button>}</nav></div>
+      </div>}
+        <LoungeFilterRail motion={preferences.motion}>
+        <nav aria-label="Lounge game filters" className="lounge-filter-strip flex min-w-0 flex-none max-w-full items-center gap-1 overflow-x-auto whitespace-nowrap">
+          {!pinned.includes('all') && filterButton('all', 'All games', Grid2X2)}
+          {pinned.length > 0 && <div role="group" aria-label="Lounge top shortcuts" className="lounge-pinned-filters">
+            {pinned.map(id => filterButton(id, LOUNGE_QUICK_LINKS[id], QUICK_LINK_ICONS[id]))}
+          </div>}
+          {[
+            ['continue', 'Continue playing', Play], ['favorites', 'Favorites', Heart], ['recent', 'Recently played', History],
+            ['week', 'Played this week', Clock3], ['progress', 'In progress', Play], ['added', 'Recently added', CalendarDays], ['most', 'Most played', Trophy],
+          ].filter(([id]) => !pinned.includes(id) && showLoungeBrowseFilter(id, preferences.hiddenBrowseFilters, view === id))
+            .map(([id, label, Icon]) => filterButton(id, label, Icon))}
+          {showLoungeBrowseFilter('az', preferences.hiddenBrowseFilters, Boolean(letter) || jumpOpen) && <button type="button" onClick={openJump} aria-label={letter ? `Jump to letter, showing ${letter}` : 'Jump to a game letter'} aria-pressed={Boolean(letter)} className="lounge-top-choice lounge-filter-toggle lounge-nav-button" style={{ '--lounge-icon-color': FILTER_ACCENTS.az }}><ListFilter size={25} aria-hidden="true" /><span className="lounge-top-choice__label" aria-hidden="true">{letter ? `${letter} · ${shownGames.length}` : 'A–Z'}</span></button>}
+        </nav>
+        </LoungeFilterRail>
+        {zone === 'emulator' && consoleGamesOpen && <button type="button" data-lounge-collapse-games onClick={collapseConsoleGames} className="lounge-console-collapse lounge-nav-button">↓ Back to consoles</button>}
       </div>
-      <LoungeControlHints controllerEnabled={controllerEnabled} zone={zone} />
-      {zone === 'emulator' && consoleGamesOpen && <button type="button" data-lounge-collapse-games onClick={collapseConsoleGames} className="lounge-console-collapse lounge-nav-button">↓ Back to consoles</button>}
+      </div>
       {(zone !== 'emulator' || consoleGamesOpen) && <div className="lounge-game-content">
       {shownGames.length ? layout === 'browser' ? <div ref={browserRef} className="lounge-browser relative flex min-h-0 gap-4 pb-5" data-shelf-position={zone === 'emulator' ? 'bottom' : preferences.shelfPosition} style={{ '--lounge-stage-height': `${preferences.stageHeight}px` }}>
         <div ref={shelfRef} className="lounge-browser-shelf relative z-10 flex min-h-0 shrink-0 overflow-auto" aria-label="Game shelf"><div className="lounge-browser-track flex shrink-0">{shownGames.map(coverButton)}</div></div>

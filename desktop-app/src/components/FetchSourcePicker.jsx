@@ -4,6 +4,8 @@ import {
   Search, Sparkles, X, ChevronLeft, ChevronRight, GripVertical, Check,
   Loader2, Globe, Bot,
 } from 'lucide-react';
+import { renderForegroundPortal, UI_LAYERS } from './ui/VisualBoundary';
+import { exactMetadataRequest, usableMetadata } from '../lib/metadata-identity.mjs';
 import { cn } from '../lib/utils';
 
 const isElectron = typeof window !== 'undefined' && !!window.api;
@@ -51,7 +53,9 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
   React.useEffect(() => {
     if (!open || !game) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setQuery(deriveBestQuery(game));
+    setLoading(false);
+    setExpanding(false);
+    setQuery(game.metadataQuery || deriveBestQuery(game));
     setManualPageUrl('');
     searchRunRef.current += 1;
     setCandidates([]);
@@ -60,29 +64,47 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
     setSource('all');
     setHints([]);
     setStatusMsg('Search all sources, or choose one provider below.');
+    let active = true;
     if (window.api?.deriveMetadataHints) {
       window.api.deriveMetadataHints({ exePath: game.exePath || '', currentName: game.name || '' })
-        .then((result) => setHints(result?.hints || []))
-        .catch(() => setHints([]));
+        .then((result) => { if (active) setHints(result?.hints || []); })
+        .catch(() => { if (active) setHints([]); });
     }
+    return () => { active = false; searchRunRef.current++; };
   }, [open, game?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open || !game) return null;
 
-  const runSource = async (src) => {
+  const exact = exactMetadataRequest(game);
+  const changeQuery = value => {
+    searchRunRef.current++;
+    setLoading(false); setExpanding(false); setCandidates([]); setCursor(0);
+    setStatusMsg('Search for the edited title or choose a provider.');
+    setQuery(value);
+  };
+  const runSource = async (src, term = query) => {
     if (!isElectron || !window.api?.listCandidates) {
       setStatusMsg('Only works in the installed app (Electron-only).');
       return;
     }
     const searchRun = ++searchRunRef.current;
-    const searchQuery = query.trim();
+    const searchQuery = term.trim();
+    if (!searchQuery && src !== 'installed') return;
+    setExpanding(false);
     setSource(src);
     setLoading(true);
     setCandidates([]);
     setCursor(0);
     setShowMaturePreview(false);
-    setStatusMsg(src === 'all' ? 'Searching all available sources…' : `Searching ${prettyName(src)}…`);
+    setStatusMsg(src === 'all' ? 'Searching all available sources…' : src === 'installed' ? 'Checking the installed game…' : `Searching ${prettyName(src)}…`);
     try {
+      if (src === 'installed') {
+        const record = await window.api.fetchMetadata(exact);
+        if (searchRun !== searchRunRef.current) return;
+        if (usableMetadata(record,exact)) onPick(record);
+        else setStatusMsg('Installed game details unavailable. Try again or search by title. Your Library is unchanged.');
+        return;
+      }
       if (src === 'all') {
         const result = await window.api.listCandidates({ source: 'all', query: searchQuery, geminiKey, steamGridDbKey, aiModel });
         if (searchRun !== searchRunRef.current) return;
@@ -122,6 +144,8 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
       return;
     }
     const candidate = { source: 'google', id: parsed.href, name: query.trim() || game.name, image: '', year: '', shortDescription: 'Page selected from your browser. Choose Use this one to read and review its details.', raw: { url: parsed.href, title: query.trim() || game.name }, manual: true };
+    searchRunRef.current++;
+    setExpanding(false); setLoading(false);
     setSource('google');
     setCandidates(previous => [candidate, ...previous.filter(item => item.id !== candidate.id)]);
     setCursor(0);
@@ -130,16 +154,18 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
 
   const acceptCurrent = async () => {
     const c = candidates[cursor];
-    if (!c) return;
+    if (!c || expanding) return;
+    const run = ++searchRunRef.current;
     setExpanding(true);
     try {
       const full = await window.api.expandCandidate({ candidate: c });
-      if (full) onPick(full);
+      if (run !== searchRunRef.current) return;
+      if (usableMetadata(full)) onPick(full);
       else setStatusMsg(c.manual ? 'Could not read metadata from that page. Try its public store or official game page.' : 'Could not expand this result. Try another.');
     } catch (e) {
-      setStatusMsg(`Could not load full details: ${String(e)}`);
+      if (run === searchRunRef.current) setStatusMsg('Could not load details. Try another source.');
     } finally {
-      setExpanding(false);
+      if (run === searchRunRef.current) setExpanding(false);
     }
   };
 
@@ -160,7 +186,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
   ];
   const sensitivePreview = ['dlsite', 'jast', 'gamejolt', 'f95zone'].includes(current?.source);
 
-  return (
+  return renderForegroundPortal(
     <AnimatePresence>
       <motion.div ref={dragBoundsRef}
         initial={{ opacity: 0 }}
@@ -168,6 +194,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
         exit={{ opacity: 0 }}
         className="fixed inset-0 z-[215] grid place-items-center bg-black/65 backdrop-blur-[2px]"
         onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }}
+        style={{ zIndex:UI_LAYERS.modal + 1 }}
         data-testid="fetch-picker-overlay"
       >
         <motion.div
@@ -208,6 +235,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
             </button>
           </div>
 
+          <div className="min-h-0 overflow-y-auto">
           {/* Editable query */}
           <div className="px-5 pt-4 pb-2">
             <label className="block text-[10px] uppercase tracking-[0.2em] text-muted/80 mb-1.5">
@@ -216,7 +244,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
             <input
               data-testid="fetch-picker-query"
               value={query}
-              onChange={(e) => { searchRunRef.current += 1; setLoading(false); setQuery(e.target.value); }}
+              onChange={(e) => changeQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') runSource('all'); }}
               className="w-full h-10 rounded-lg bg-panel/60 hairline px-3 text-[13px] focus:outline-none focus:border-[rgb(var(--accent)/0.7)]"
             />
@@ -228,7 +256,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
                 <div className="mb-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-muted">Local title clues · click to search</div>
                 <div className="flex flex-wrap gap-1.5">
                   {hints.map((hint) => (
-                    <button key={`${hint.query}-${hint.evidence}`} onClick={() => setQuery(hint.query)} title={hint.evidence} className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${query === hint.query ? 'border-[rgb(var(--accent)/0.6)] bg-[rgb(var(--accent)/0.14)] text-ink' : 'border-[rgb(var(--border))] text-muted hover:border-[rgb(var(--accent)/0.45)] hover:text-ink'}`}>
+                    <button key={`${hint.query}-${hint.evidence}`} onClick={() => { changeQuery(hint.query); runSource('all',hint.query); }} title={hint.evidence} className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition ${query === hint.query ? 'border-[rgb(var(--accent)/0.6)] bg-[rgb(var(--accent)/0.14)] text-ink' : 'border-[rgb(var(--border))] text-muted hover:border-[rgb(var(--accent)/0.45)] hover:text-ink'}`}>
                       {hint.query}<span className="ml-1 text-[8.5px] font-normal opacity-65">· {hint.evidence}</span>
                     </button>
                   ))}
@@ -239,6 +267,12 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
 
           {/* Action grid */}
           <div className="px-5 py-3 space-y-2">
+            {exact && <button type="button" data-testid="fetch-picker-installed"
+              onClick={() => runSource('installed')} disabled={loading || expanding}
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-[rgb(var(--accent-2)/0.6)] bg-[rgb(var(--accent-2)/0.1)] px-4 py-2 text-xs font-bold text-ink disabled:opacity-60">
+              <span>{loading && source === 'installed' ? 'Looking up installed game…' : 'Review installed game'}</span>
+              <span className="text-[rgb(var(--accent-2))]">{exact.lockedAppid ? 'Steam · ' + exact.lockedAppid : 'Battle.net'}</span>
+            </button>}
             {/* Big Auto-fetch */}
             <button
               data-testid="fetch-picker-auto"
@@ -297,7 +331,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
           <div className="px-5 py-2 border-t border-[rgb(var(--border))]/40 flex items-center justify-between gap-2 text-[11.5px] bg-surface/30">
             <span className="flex items-center gap-2 text-muted truncate">
               {loading && <Loader2 size={12} className="animate-spin shrink-0" />}
-              <span className="truncate">{statusMsg}</span>
+              <span role="status" className="whitespace-normal">{statusMsg}</span>
             </span>
             {candidates.length > 1 && (
               <span className="shrink-0 rounded-full hairline px-2 py-0.5 font-mono text-[10px] text-[rgb(var(--accent-2))]">
@@ -321,7 +355,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
                 {candidates.length > 1 && (
                   <>
                     <button
-                      data-testid="fetch-picker-prev"
+                      data-testid="fetch-picker-prev" disabled={expanding}
                       onClick={() => { setShowMaturePreview(false); setCursor((c) => (c - 1 + candidates.length) % candidates.length); }}
                       className="absolute left-0 top-1/2 -translate-y-1/2 grid h-9 w-9 place-items-center rounded-full hairline bg-panel/80 backdrop-blur hover:border-[rgb(var(--accent)/0.7)] hover:bg-[rgb(var(--accent)/0.12)] transition-colors"
                       title="Previous result"
@@ -329,7 +363,7 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
                       <ChevronLeft size={16} />
                     </button>
                     <button
-                      data-testid="fetch-picker-next"
+                      data-testid="fetch-picker-next" disabled={expanding}
                       onClick={() => { setShowMaturePreview(false); setCursor((c) => (c + 1) % candidates.length); }}
                       className="absolute right-0 top-1/2 -translate-y-1/2 grid h-9 w-9 place-items-center rounded-full hairline bg-panel/80 backdrop-blur hover:border-[rgb(var(--accent)/0.7)] hover:bg-[rgb(var(--accent)/0.12)] transition-colors"
                       title="Next result"
@@ -380,10 +414,11 @@ export default function FetchSourcePicker({ open, game, geminiKey, steamGridDbKe
             )}
           </div>
 
+          </div>
           {/* Footer */}
           <div className="flex items-center justify-between gap-3 border-t border-[rgb(var(--border))]/60 bg-panel/80 backdrop-blur px-5 py-3">
             <div className="text-[11px] text-muted">
-              {progress ? `${progress.repaired} repaired · ${progress.skipped} skipped. Close to skip this game.` : 'Double-click outside to close. Picked metadata still goes through the preview screen.'}
+              {progress ? `${progress.repaired} repaired · ${progress.skipped} skipped. Close to skip this game.` : 'Review changes before saving. Cancel keeps your current information.'}
             </div>
             <div className="flex items-center gap-2">
               {progress && (

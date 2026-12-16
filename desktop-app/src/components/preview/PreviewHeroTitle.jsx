@@ -5,45 +5,45 @@ import { formatPlaytime } from '../../lib/utils.js';
 import { journeyStatusDefinition } from '../../lib/game-journey-model.mjs';
 
 /** Title, release date and player-owned rating layered over GameDetail's hero art. */
-export default function PreviewHeroTitle({ game, onUpdateGame, installSize, measuringSize, onMeasureSize }) {
+export default function PreviewHeroTitle({ motionOn, game, onUpdateGame, installSize, measuringSize, onMeasureSize }) {
   return (
     <div className="preview-hero-title relative min-h-[185px] aspect-[16/2.1] w-full">
       <div className="preview-hero-title-inner absolute inset-0 mx-auto flex max-w-[1500px] items-end px-8 pb-3">
         <div className="max-w-3xl">
           <motion.div
-            initial={{ y: 8, opacity: 0 }}
+            initial={motionOn ? { y: 5, opacity: 0 } : false}
             animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.05 }}
+            transition={{ duration: 0.2, ease: 'easeOut', delay: 0 }}
             className="mb-1.5 flex items-center gap-3 text-[9.5px] uppercase tracking-[0.32em] text-[rgb(var(--accent-2))] neon-text-cyan"
           >
             <span className="flex items-center gap-2"><span className="h-1 w-1 rounded-full bg-[rgb(var(--accent-2))]" />My rating</span>
             <StarRating value={Number(game.rating) || 0} onChange={(value) => onUpdateGame?.(game.id, { rating: value })} />
           </motion.div>
           <motion.h1
-            initial={{ y: 12, opacity: 0 }}
+            initial={motionOn ? { y: 5, opacity: 0 } : false}
             animate={{ y: 0, opacity: 1 }}
-            transition={{ delay: 0.1, type: 'spring', stiffness: 180 }}
+            transition={{ duration: 0.2, ease: 'easeOut', delay: 0.025 }}
             className="font-display text-[34px] font-extrabold leading-[1.02] tracking-tight neon-text"
             data-testid="detail-title"
-            style={{ textShadow: '0 2px 24px rgb(var(--surface) / 0.95), 0 0 18px rgb(var(--accent) / 0.4)' }}
+            style={{ textShadow: '0 2px 24px rgb(var(--surface) / 0.95), 0 0 18px rgb(var(--art-left, var(--accent)) / 0.32)' }}
           >
             {game.name}
           </motion.h1>
-          {game.releaseDate && <motion.div initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.18 }} className="mt-2 text-[10px] font-medium uppercase tracking-[0.18em] text-muted">Released · {game.releaseDate}</motion.div>}
-          <GameFacts game={game} installSize={installSize} measuringSize={measuringSize} onMeasureSize={onMeasureSize} />
+          {game.releaseDate && <motion.div initial={motionOn ? { y: 5, opacity: 0 } : false} animate={{ y: 0, opacity: 1 }} transition={{ duration: 0.2, ease: 'easeOut', delay: 0.05 }} className="mt-2 text-[10px] font-medium uppercase tracking-[0.18em] text-muted">Released · {game.releaseDate}</motion.div>}
+          <GameFacts motionOn={motionOn} game={game} installSize={installSize} measuringSize={measuringSize} onMeasureSize={onMeasureSize} />
         </div>
       </div>
     </div>
   );
 }
 
-function GameFacts({ game, installSize, measuringSize, onMeasureSize }) {
+function GameFacts({ motionOn, game, installSize, measuringSize, onMeasureSize }) {
   const journey = journeyStatusDefinition(game.journeyStatus);
   const time = formatPlaytime(game.playtime);
   const bytes = installSize?.bytes ?? game.installSizeBytes;
   const hasSize = typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0;
   const readable = hasSize ? `${installSize?.truncated || game.installSizePartial ? '≥ ' : ''}${bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GB` : `${Math.max(0, Math.round(bytes / 1024 ** 2))} MB`}` : 'Not measured';
-  return <motion.div initial={{ y: 10, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ delay: 0.22 }} className="mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-muted" style={{ textShadow: 'none' }} data-testid="preview-game-facts">
+  return <motion.div initial={motionOn ? { y: 5, opacity: 0 } : false} animate={{ y: 0, opacity: 1 }} transition={{ duration: 0.2, ease: 'easeOut', delay: 0.075 }} className="mt-3 flex w-fit max-w-full flex-wrap items-center gap-2 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-muted" style={{ textShadow: 'none' }} data-testid="preview-game-facts">
     <span data-testid="preview-journey-status"><b className="block text-[9px] font-semibold uppercase tracking-[0.1em] text-white/75">Journey status</b><strong className="block font-sans text-[12px] font-bold tracking-normal text-white">{journey.label}</strong>{journey.id === 'not-started' && <span className="block text-[10px] text-white/80">Click Journey to set game progress</span>}</span>
     <span className="inline-flex items-center gap-1.5"><Clock3 size={15} className="text-[rgb(var(--accent-2))]" /><span><b className="block text-[9px] font-semibold uppercase tracking-[0.1em] text-white/75">Time played</b><strong className="font-sans text-[12px] font-bold tracking-normal text-white">{time}</strong></span></span>
     <span className="inline-flex items-center gap-1.5 border-l border-white/20 pl-2"><HardDrive size={15} className="text-[rgb(var(--accent-2))]" /><span><b className="block text-[9px] font-semibold uppercase tracking-[0.1em] text-white/75">Install size</b><strong className="font-sans text-[12px] font-bold tracking-normal text-white">{readable}</strong></span></span>

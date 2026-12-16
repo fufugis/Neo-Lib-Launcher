@@ -18,11 +18,12 @@ function ensureFifiRig() {
 }
 
 /** Reusable living FiFi visual. The public rig is loaded once and then upgrades every neo-fifi element. */
-export default function FifiAvatar({ mood = 'idle', size = 240, motion = 'balanced', rest = false, paused = false, fx = .5, energy = 0, particles, speaking = false, gesture, className }) {
+export default function FifiAvatar({ mood = 'idle', size = 240, motion = 'balanced', rest = false, paused = false, fx = .5, energy = 0, particles, speaking = false, gesture, lookX, lookY, className }) {
   React.useEffect(() => { ensureFifiRig().catch(() => {}); }, []);
   return <neo-fifi
     asset-root={`${import.meta.env.BASE_URL}mascot/fifi/`}
     mood={mood} motion={motion} fx={fx} energy={energy}
+    look-x={lookX} look-y={lookY}
     particles={particles} gesture={gesture} speaking={speaking ? '' : undefined}
     rest={rest ? '' : undefined} paused={paused ? '' : undefined}
     className={className} style={{ width: size, maxWidth: '100%' }}

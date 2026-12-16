@@ -1,6 +1,9 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './styles.css';
+import './components/special-theme-scene.css';
+import { getRendererApi } from './services/renderer-api.mjs';
+import { beginStartupRead } from './services/startup-documents.mjs';
 import { getSkimlinksScriptSrc } from './lib/deals';
 
 if (import.meta.env.DEV) import('./lib/startup-performance.mjs').then(module => module.collectStartupPerformance());
@@ -68,10 +71,11 @@ window.addEventListener('unhandledrejection', (event) => {
 root.render(<div style={{ minHeight: '100vh', background: '#111018' }} />);
 
 const moduleWindow = new URLSearchParams(window.location.search).has('module');
+const takeStartupRead = moduleWindow ? undefined : beginStartupRead(getRendererApi());
 const entry = moduleWindow ? import('./components/modules/ModuleWindowApp.jsx') : import('./App.jsx');
 entry
   .then(({ default: Entry }) => {
-    root.render(<StartupBoundary><Entry /></StartupBoundary>);
+    root.render(<StartupBoundary><Entry takeStartupRead={takeStartupRead} /></StartupBoundary>);
   })
   .catch((error) => {
     console.error('[NEO-LIB module startup]', readableFailure(error));

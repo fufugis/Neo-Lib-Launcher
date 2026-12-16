@@ -28,6 +28,12 @@ const { createSpecialistMetadataProviderService } = require('../electron/provide
 
   assert.equal(service.extractDLsiteCode('Folder rj01450973 demo'), 'RJ01450973');
   assert.equal(service.extractDLsiteCode('Nothing'), null);
+  const current = createSpecialistMetadataProviderService({
+    cleanTitle:String,httpPostJson:async()=>null,httpGetText:async()=>[
+      '<a href="https://demo.itch.io/test" class="thumb_link game_link"><img data-lazy_src="shot.png"/></a>',
+      '<a href="https://demo.itch.io/test" data-label="game:title" class="game_link title">A &amp; B</a>',
+      '<a class="title game_link" href="https://unrelated.example/path">Other</a>'].join('') });
+  assert.deepEqual(await current.itchSearch('A'),[{url:'https://demo.itch.io/test',title:'A & B',image:'shot.png'}]);
   const itch = await service.itchSearch('Indie Game');
   assert.deepEqual(itch[0], { url: 'https://dev.itch.io/game', title: 'Indie Game', image: 'cover.jpg' });
   const details = await service.itchDetails(itch[0].url);

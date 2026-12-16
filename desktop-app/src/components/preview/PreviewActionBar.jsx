@@ -1,3 +1,4 @@
+import { SpecialThemeTrim } from '../SpecialThemeScene';
 import React from 'react';
 import { launchButtonOrigin } from '../mascot/launch-placement.mjs';
 import PreviewJourneyControl from './PreviewJourneyControl';
@@ -47,6 +48,7 @@ export default function PreviewActionBar({ game, categories, onLaunch, onLaunchE
 
   return (
     <div data-preview-hero-actions className={`special-control-surface neolib-special-action-art relative z-10 border-y hairline px-6 py-3${customControlFrame ? ' custom-control-frame' : ''}`} style={{ backgroundColor: 'rgb(var(--surface) / 0.24)', backdropFilter: 'blur(8px) saturate(124%)' }}>
+      <SpecialThemeTrim theme={settings.theme} />
       {customControlFrame && <img src={customControlFrame} alt="" draggable={false} aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full object-fill" style={{ opacity: 0.55 * (customThemeManifest(settings.theme)?.layers?.controlFrame?.opacity ?? 1) }} />}
       <div className="relative mx-auto flex w-full max-w-[1452px] flex-wrap items-center gap-3">
       <motion.button
@@ -118,10 +120,6 @@ export default function PreviewActionBar({ game, categories, onLaunch, onLaunchE
         onClick={() => onCustomize?.(game)}
         title="Open Game Workshop to edit artwork, launch routes, library status, and metadata"
         className="group inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-[rgb(var(--surface))] transition-all hover:scale-[1.04]"
-        style={{
-          backgroundImage: 'linear-gradient(135deg, rgb(var(--accent-2)) 0%, rgb(var(--accent)) 100%)',
-          boxShadow: '0 0 14px -3px rgb(var(--accent) / 0.55)',
-        }}
       >
         <Wand2 size={13} className="transition-transform group-hover:rotate-12" />
         Edit game

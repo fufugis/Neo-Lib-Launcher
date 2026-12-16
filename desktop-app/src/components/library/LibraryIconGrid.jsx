@@ -1,4 +1,5 @@
 import React from 'react';
+import GameBlocks from './GameBlocks';
 import { LibraryGameRow } from './LibraryTree';
 
 /**
@@ -8,7 +9,7 @@ import { LibraryGameRow } from './LibraryTree';
  */
 export default function LibraryIconGrid({
   games = [], selectedId, iconSize = 48, spacing = 8, rows = 3,
-  categories = [], onSelect, onGameContext, selectionMode = false, selectedIds = new Set(),
+  categories = [], pinnedIds, onSelect, onGameContext, selectionMode = false, selectedIds = new Set(),
 }) {
   const safeIconSize = Math.max(24, Math.min(96, Number(iconSize) || 48));
   const safeSpacing = Math.max(0, Math.min(24, Number(spacing) || 0));
@@ -21,12 +22,15 @@ export default function LibraryIconGrid({
       className="grid justify-center py-1"
       style={{ gridTemplateColumns: `repeat(${safeRows}, ${safeIconSize}px)`, gap: safeSpacing }}
     >
-      {games.map((game, index) => (
+      <GameBlocks games={games} columns={safeRows} rows={8} grid estimate={n => n * (safeIconSize + safeSpacing) - safeSpacing}>
+      {(game, index, entrance) => (
         <LibraryGameRow
           key={game.id}
+          entrance={entrance}
           g={game}
           size={size}
           iconOnly
+          isPinned={Boolean(pinnedIds?.has(game.id))}
           flatList
           selected={selectedIds.has(game.id) || (!selectionMode && selectedId === game.id)}
           selectionMode={selectionMode}
@@ -39,7 +43,8 @@ export default function LibraryIconGrid({
           onMoveBetween={() => {}}
           categories={categories}
         />
-      ))}
+      )}
+      </GameBlocks>
       {!games.length && (
         <div className="col-span-full px-3 py-4 text-center text-[11px] italic text-muted/75">
           No visible games match this view.

@@ -175,7 +175,8 @@ jobs:
           draft: true
           prerelease: false
           generate_release_notes: false
-          body_path: RELEASE_NOTES_v1.8.12.md
+          name: NEO-LIB ${{ github.ref_name }}
+          body_path: NEWS_CHANGELOG.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

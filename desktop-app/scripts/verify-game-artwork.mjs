@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { artworkLight } from '../src/components/preview/hero-treatment-model.mjs';
 import { artworkBackdrop, hasPortraitDimensions, officialSteamPortrait, portraitArtwork, portraitArtworkCandidates } from '../src/lib/game-artwork-model.mjs';
 import { libraryHeroArtworkOptions, libraryHeroCandidates, libraryHeroFocalPoint, libraryHeroMediaKind, libraryHeroMotion, libraryHeroMotionStyle, libraryHeroWidth } from '../src/components/preview/library-hero-artwork.mjs';
 
+assert.equal(artworkLight([0, 0, 0, 255, 255, 255, 255, 255], 2), null);
+assert.deepEqual(artworkLight([255, 0, 0, 255, 0, 0, 255, 255], 2), { '--art-left': '240 0 0', '--art-right': '0 0 240' });
+assert.deepEqual(artworkLight([255, 0, 0, 0, 0, 160, 0, 255], 2), { '--art-left': '0 240 0', '--art-right': '0 240 0' });
 assert.deepEqual(libraryHeroCandidates({ hero: 'chosen.jpg', background: 'large.jpg', screenshots: ['scene.jpg'], headerImage: 'small.jpg' }), ['chosen.jpg', 'large.jpg', 'scene.jpg', 'small.jpg']);
 assert.deepEqual(libraryHeroCandidates({ background: 'large.jpg', screenshots: ['large.jpg'], headerImage: 'small.jpg' }), ['large.jpg', 'small.jpg']);
 assert.deepEqual(libraryHeroArtworkOptions({ heroArtworkOverride: 'local.jpg', heroArtworkOverrideSource: 'Player-selected file', hero: 'hero.jpg', screenshots: ['scene.jpg', 'scene.jpg'], headerImage: 'header.jpg' }), [

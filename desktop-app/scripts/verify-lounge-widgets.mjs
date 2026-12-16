@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { normalizeLoungePreferences, DEFAULT_LOUNGE_PREFERENCES } from '../src/components/lounge/lounge-layout-model.mjs';
-import { loungePanelPositions, loungePanelRects, loungeWidgetHeightBounds, loungeWidgetTopBoundary } from '../src/components/lounge/lounge-widget-layout.mjs';
+import { loungeCardShift, loungePanelPositions, loungePanelRects, loungeWidgetHeightBounds, loungeWidgetTopBoundary } from '../src/components/lounge/lounge-widget-layout.mjs';
 
+for (const selected of [100, 120, 145, 200]) {
+  const sizes = [selected, 120, 110, 100, 100];
+  for (let step = 1; step < sizes.length; step++) {
+    const shift = loungeCardShift(step, selected);
+    assert.equal(shift, -loungeCardShift(-step, selected), 'shelf spacing is symmetric');
+    assert.equal(100 + shift - loungeCardShift(step - 1, selected), (sizes[step - 1] + sizes[step]) / 2, 'enlarged covers retain the user gap');
+  }
+  assert.equal(Math.abs(loungeCardShift(0, selected)), 0);
+}
 assert.equal(DEFAULT_LOUNGE_PREFERENCES.widgetAreaEnabled, false);
 assert.equal(DEFAULT_LOUNGE_PREFERENCES.widgetZoom, 100);
 assert.equal(normalizeLoungePreferences({}).widgetZoom, 100, 'older preferences retain normal widget size');

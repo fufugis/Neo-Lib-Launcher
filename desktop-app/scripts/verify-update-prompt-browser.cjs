@@ -61,9 +61,10 @@ app.whenReady().then(async () => {
   })()`);
   console.log('PASS: rendered update popup with isolated storage and mocked external opening:', result);
   if (process.argv.includes('--live')) {
+    const { CHANGELOG } = await import('../src/components/changelog/changelog-content.mjs');
     const live = await window.webContents.executeJavaScript(`(async () => {
-      const older = await fixture.checkForUpdates('1.8.5', { force: true });
-      const current = await fixture.checkForUpdates('1.8.6', { force: true });
+      const older = await fixture.checkForUpdates(${JSON.stringify(CHANGELOG[1].version)}, { force: true });
+      const current = await fixture.checkForUpdates(${JSON.stringify(CHANGELOG[0].version)}, { force: true });
       if (older.error || current.error) throw new Error('Renderer could not reach GitHub');
       return { older, current };
     })()`);

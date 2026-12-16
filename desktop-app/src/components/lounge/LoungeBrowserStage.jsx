@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowUpRight, Clock3, Gamepad2, Star, Award } from 'lucide-react';
 import LoungeCover from './LoungeCover';
-import { loungeSessionContext } from './lounge-context.mjs';
+import { loungeSessionContext, loungeSourceLabel } from './lounge-context.mjs';
 
 export default function LoungeBrowserStage({ game, index, total, preferences, updateLedger, onOpenDetails }) {
   if (!game) return null;
@@ -14,7 +14,7 @@ export default function LoungeBrowserStage({ game, index, total, preferences, up
   const detailFacts = !preferences.previewShowFacts ? [] : [
     preferences.previewShowPlaytime && facts?.playtime && { key: 'playtime', icon: <Clock3 size={14} />, text: facts.playtime },
     preferences.previewShowJourney && facts?.journey && { key: 'journey', icon: <Gamepad2 size={14} />, text: facts.journey },
-    preferences.previewShowSource && (game.launcher || game.source) && { key: 'source', text: game.launcher || game.source },
+    preferences.previewShowSource && (game.launcher || game.source) && { key: 'source', text: loungeSourceLabel(game) },
     preferences.previewShowRelease && game.releaseDate && { key: 'release', text: `Released ${game.releaseDate}` },
     preferences.previewShowYourRating && personalRating > 0 && { key: 'rating', icon: <Star size={14} />, text: `Your rating ${personalRating.toFixed(1)}/5` },
     preferences.previewShowMetacritic && Number(game.metacritic) > 0 && { key: 'metacritic', icon: <Award size={14} />, text: `Metacritic ${game.metacritic}` },
@@ -35,21 +35,31 @@ export default function LoungeBrowserStage({ game, index, total, preferences, up
   ].filter(Boolean);
   const visibleFacts = isMinimal ? [] : isDetailed ? [...detailFacts, ...expandedFacts] : detailFacts.slice(0, 3);
   return <article
-    className="lounge-browser-stage lounge-scene-stage relative isolate flex min-h-0 flex-1 items-end overflow-hidden rounded-[28px]"
+    className="lounge-browser-stage lounge-scene-stage relative isolate"
     data-testid="lounge-selected-stage"
     data-preview-style="scene"
-    style={{ '--lounge-preview-height': String(preferences.stageHeight) + 'px' }}
+    style={{ '--lounge-preview-height': String(preferences.previewBoxHeight) + 'px' }}
   >
-    <div className="lounge-scene-stage__content relative z-10 flex min-w-0 items-center gap-6 border border-white/30 p-5 text-white sm:p-7">
-      {preferences.previewShowCover && <div className="lounge-scene-stage__cover hidden shrink-0 overflow-hidden rounded-2xl border-2 border-white/65 shadow-[0_20px_50px_rgb(0_0_0/0.45)] sm:block" aria-hidden="true"><div className="aspect-[2/3]"><LoungeCover game={game} /></div></div>}
-      <div className="lounge-stage-copy min-w-0 flex-1">
-        {preferences.previewShowIndex && <span className="absolute right-6 top-5 rounded-full border border-white/30 bg-black/30 px-3 py-1 text-xs font-black tracking-wider text-white/85">{String(index + 1).padStart(2, '0')} / {String(total).padStart(2, '0')}</span>}
-        <h2 className="lounge-stage-title mt-0 text-3xl font-black leading-tight sm:text-5xl">{game.name || 'Untitled game'}</h2>
-        {!isMinimal && preferences.previewShowDescription && <p className={`mt-3 ${isDetailed ? 'line-clamp-3' : 'line-clamp-2'} max-w-3xl text-sm leading-relaxed text-white/90 sm:text-base`}>{description}</p>}
-        {visibleFacts.length > 0 && <div className={`mt-4 flex flex-wrap gap-2 text-xs font-semibold ${isDetailed ? 'lounge-stage-facts--detailed' : ''}`}>{visibleFacts.map(fact => <span key={fact.key} className="lounge-stage-fact flex items-center gap-1.5">{preferences.previewShowFactIcons && fact.icon}{fact.text}</span>)}</div>}
-        <button type="button" onClick={() => onOpenDetails(game.id)} className="lounge-stage-action mt-5 inline-flex items-center gap-3 rounded-xl border border-white/70 bg-white px-5 py-2.5 text-sm font-black text-black shadow-[0_12px_35px_rgb(0_0_0/0.3)]">Explore game <ArrowUpRight size={18} /></button>
-        {preferences.previewShowProgress && <div className="lounge-scene-progress mt-5 h-1 overflow-hidden rounded-full bg-white/20" aria-hidden="true"><span className="block h-full rounded-full bg-[rgb(var(--accent))]" style={{ width: String(position) + '%' }} /></div>}
+    <div className="lounge-scene-stage__content">
+      {preferences.previewShowCover && <div className="lounge-scene-stage__cover" aria-hidden="true">
+        <LoungeCover game={game} />
+      </div>}
+      <div className="lounge-stage-copy">
+        <div key={game.id} className="lounge-stage-story">
+          {preferences.previewShowIndex && <div className="lounge-stage-index">
+            <span>{String(index + 1).padStart(2, '0')}</span> / {String(total).padStart(2, '0')}
+          </div>}
+          <h2 className="lounge-stage-title" title={game.name}>{game.name || 'Untitled game'}</h2>
+          {!isMinimal && preferences.previewShowDescription && <p className={isDetailed ? 'line-clamp-3' : 'line-clamp-2'}>{description}</p>}
+        </div>
+        <div className="lounge-stage-footer">
+          {visibleFacts.length > 0 && <div key={game.id} className={`lounge-stage-facts ${isDetailed ? 'lounge-stage-facts--detailed' : ''}`}>
+            {visibleFacts.map(fact => <span key={fact.key} className="lounge-stage-fact">{preferences.previewShowFactIcons && fact.icon}{fact.text}</span>)}
+          </div>}
+          <button type="button" onClick={() => onOpenDetails(game.id)} aria-label="Explore game" title="Explore game" className="lounge-stage-action"><span>Explore game</span><ArrowUpRight size={18} /></button>
+        </div>
       </div>
+      {preferences.previewShowProgress && <div className="lounge-scene-progress" aria-hidden="true"><span style={{ width: String(position) + '%' }} /></div>}
     </div>
   </article>;
 }

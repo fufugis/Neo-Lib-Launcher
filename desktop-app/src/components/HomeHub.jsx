@@ -1,3 +1,7 @@
+import { SpecialThemeTrim } from './SpecialThemeScene';
+import GameBlocks from './library/GameBlocks';
+import { useNewsGames } from '../hooks/use-game-news.mjs';
+import { whenPageVisible } from '../state/when-page-visible.mjs';
 import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Archive, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Download, EyeOff, ExternalLink, FolderOpen, Gamepad2, Grip, GripVertical, HardDrive, LockKeyhole, Maximize2, Menu, Minimize2, Move, Newspaper, Puzzle, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Star, Trophy, Unlock, X } from 'lucide-react';
@@ -62,7 +66,7 @@ function operationFailure(operation, label) {
   return operation?.message || `${label} unavailable.`;
 }
 
-export default function HomeHub({ games = [], favoriteIds = [], lockedGameCategories = {}, hasPrivateCategories = false, hasLockedPrivateCategories = false, onPanicLock, onSelect, onOpenPlaytimeImport, onOpenTidyUp, resting = false, minimalistic = false, homeLayout = {}, onUpdateHomeLayout, onUpdateUpdatesCache, onStorageMeasured, embeddedWidgetIds = null }) {
+export default function HomeHub({ specialTheme, games = [], favoriteIds = [], lockedGameCategories = {}, hasPrivateCategories = false, hasLockedPrivateCategories = false, onPanicLock, onSelect, onOpenPlaytimeImport, onOpenTidyUp, resting = false, minimalistic = false, homeLayout = {}, onUpdateHomeLayout, onUpdateUpdatesCache, onStorageMeasured, embeddedWidgetIds = null }) {
   const embedded = Array.isArray(embeddedWidgetIds);
   const needsNews = !embedded || embeddedWidgetIds.includes('news') || embeddedWidgetIds.includes('chronicle') || embeddedWidgetIds.includes('play-next');
   const needsReleases = !embedded || embeddedWidgetIds.includes('released-week');
@@ -92,7 +96,6 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
   const [layoutEditor, setLayoutEditor] = React.useState(null);
   const [widgetSettingsOpen, setWidgetSettingsOpen] = React.useState(false);
   const [gridColumns, setGridColumns] = React.useState(HOME_WIDGET_GRID.desktop);
-  const railRef = React.useRef(null);
   const homeGridHostRef = React.useRef(null);
   const operations = React.useRef({});
   React.useEffect(() => () => { Object.values(operations.current).forEach(operation => operation?.cancel('Home widget host closed.')); }, []);
@@ -165,11 +168,14 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
     if (!host) return undefined;
     const chooseColumns = (width) => width >= 1120 ? HOME_WIDGET_GRID.desktop : width >= 720 ? HOME_WIDGET_GRID.compact : HOME_WIDGET_GRID.narrow;
     const sync = () => setGridColumns(chooseColumns(host.getBoundingClientRect().width));
+    if (typeof window.ResizeObserver === 'function') {
+      const observer = new window.ResizeObserver(([entry]) => setGridColumns(chooseColumns(entry.contentRect.width)));
+      observer.observe(host);
+      return () => observer.disconnect();
+    }
     sync();
-    const observer = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver((entries) => setGridColumns(chooseColumns(entries[0]?.contentRect?.width || host.getBoundingClientRect().width))) : null;
-    observer?.observe(host);
     window.addEventListener('resize', sync);
-    return () => { observer?.disconnect(); window.removeEventListener('resize', sync); };
+    return () => window.removeEventListener('resize', sync);
   }, []);
   const loadCommunityWidgets = React.useCallback(async () => {
     if (embedded) return;
@@ -322,31 +328,32 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
     openLayoutEditor();
   };
 
+  const payloadGames = useNewsGames(needsNews ? visibleTrackableGames : null);
   React.useEffect(() => {
     if (resting || !needsNews || !window.api?.fetchAllNews) return undefined;
-    // Named games without Steam/GOG/itch identities are intentionally included:
-    // the main process gives their official site and web-discovery path a turn.
-    const eligible = visibleTrackableGames.filter((game) => game && String(game.name || '').trim());
-    if (!eligible.length) { setNews({ loading: false, items: [] }); return undefined; }
-    const payloadGames = eligible.map(({ id, appid, name, website, source, launcher, gogId }) => ({ id, appid, name, website, source, launcher, gogId }));
-    operations.current.news?.cancel('Replaced by a newer Home news request.');
-    const operation = createBoundedOperation({
-      domain: 'home-news', total: payloadGames.length, timeoutMs: 30_000,
-      task: async () => {
-        const result = await window.api.fetchAllNews({ games: payloadGames, days: rangeMeta.days, force: false });
-        if (!result?.ok) throw new Error(result?.error || 'Home news sources were unavailable.');
-        return { ...result, operationCompleted: payloadGames.length };
-      },
-      onState: (next) => setNews((value) => ({ ...value, operation: next, loading: next.status === OPERATION_STATUS.RUNNING, error: '' })),
+    return whenPageVisible(() => {
+      // Named games without Steam/GOG/itch identities are intentionally included:
+      // the main process gives their official site and web-discovery path a turn.
+      if (!payloadGames.length) { setNews({ loading: false, items: [] }); return undefined; }
+      operations.current.news?.cancel('Replaced by a newer Home news request.');
+      const operation = createBoundedOperation({
+        domain: 'home-news', total: payloadGames.length, timeoutMs: 30_000,
+        task: async () => {
+          const result = await window.api.fetchAllNews({ games: payloadGames, days: rangeMeta.days, force: false });
+          if (!result?.ok) throw new Error(result?.error || 'Home news sources were unavailable.');
+          return { ...result, operationCompleted: payloadGames.length };
+        },
+        onState: (next) => setNews((value) => ({ ...value, operation: next, loading: next.status === OPERATION_STATUS.RUNNING, error: '' })),
+      });
+      operations.current.news = operation;
+      operation.promise.then((outcome) => {
+        if (operations.current.news?.id !== operation.id) return;
+        if (outcome.state.status === OPERATION_STATUS.SUCCEEDED) setNews({ loading: false, items: (outcome.value?.items || []).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)), error: '', operation: outcome.state });
+        else setNews((value) => ({ ...value, loading: false, error: operationFailure(outcome.state, 'Game news'), operation: outcome.state }));
+      });
+      return () => operation.cancel('Home news request replaced or Home closed.');
     });
-    operations.current.news = operation;
-    operation.promise.then((outcome) => {
-      if (operations.current.news?.id !== operation.id) return;
-      if (outcome.state.status === OPERATION_STATUS.SUCCEEDED) setNews({ loading: false, items: (outcome.value?.items || []).sort((a, b) => Number(b.date || 0) - Number(a.date || 0)), error: '', operation: outcome.state });
-      else setNews((value) => ({ ...value, loading: false, error: operationFailure(outcome.state, 'Game news'), operation: outcome.state }));
-    });
-    return () => operation.cancel('Home news request replaced or Home closed.');
-  }, [rangeMeta.days, resting, visibleTrackableGames, needsNews]);
+  }, [rangeMeta.days, resting, payloadGames, needsNews]);
 
   const refreshWeeklyReleases = React.useCallback(async (force = false) => {
     if (resting || !needsReleases || !window.api?.fetchWeeklyReleases) return;
@@ -365,7 +372,7 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
     } else setWeeklyReleases((value) => ({ ...value, loading: false, error: operationFailure(outcome.state, 'Release discovery'), operation: outcome.state }));
   }, [resting, needsReleases]);
 
-  React.useEffect(() => { refreshWeeklyReleases(false); }, [refreshWeeklyReleases]);
+  React.useEffect(() => whenPageVisible(() => { void refreshWeeklyReleases(false); }), [refreshWeeklyReleases]);
 
   const refreshGameUpdates = React.useCallback(async (gameIds = [], force = false) => {
     if (resting || !window.api?.scanGameUpdates) return;
@@ -392,11 +399,13 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
     if (resting || !needsUpdates) return undefined;
     // Home is already mounted behind the CRT intro. Do not let that hidden
     // mount start executable/version inspection while NEO-LIB is booting.
-    const timer = window.setTimeout(() => refreshGameUpdatesRef.current(), 35_000);
-    return () => window.clearTimeout(timer);
+    let cancel;
+    const timer = window.setTimeout(() => {
+      cancel = whenPageVisible(() => { void refreshGameUpdatesRef.current(); });
+    }, 35_000);
+    return () => { window.clearTimeout(timer); cancel?.(); };
   }, [resting, needsUpdates]);
 
-  const scrollNews = (direction) => railRef.current?.scrollBy({ left: direction * 420, behavior: 'smooth' });
   const scanStorage = async () => {
     if (!window.api?.scanGameStorage) return;
     const payloadGames = visibleTrackableGames.map(({ id, name, exePath, launcher }) => ({ id, name, exePath, launcher }));
@@ -421,8 +430,11 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
   const paneContent = {
     'playtime-calendar': <PlaytimeCalendarWidget games={statGames} preferences={calendarPreferences} remindersEnabled={!embedded} onPreferencesChange={playtimeCalendarPreferences => updateLayout({ playtimeCalendarPreferences, excludeRoms: playtimeCalendarPreferences.excludeRoms })} onSelect={onSelect} />,
     'playtime-pie': <PlaytimePieWidget games={statGames} favoriteIds={favoriteIds} filters={pieFilters} onFiltersChange={playtimePieFilters => updateLayout({ playtimePieFilters, excludeRoms: playtimePieFilters.excludeRoms })} onSelect={onSelect} />,
-    'top-played': <><button type="button" aria-pressed={homeLayout.excludeRoms === true} onClick={() => updateLayout({ excludeRoms: homeLayout.excludeRoms !== true })} className="mb-2 rounded-md hairline px-3 py-2 text-xs">{homeLayout.excludeRoms ? '✓ ' : ''}Exclude ROMs from statistics</button><TopPlayed games={topFive} scope={rankingScope} onScope={setRankingScope} rangeLabel={rangeMeta.label} summary={{ totalMinutes, gamesTouched: played.length, today: statGames.filter((game) => Number(game.lastPlayedAt || 0) >= Date.now() - 86400000).length, library: statGames.length }} onSelect={onSelect} /></>,
-    news: <PinnedNews news={visibleNews} railRef={railRef} onScroll={scrollNews} onOpen={setNewsDetail} rangeLabel={rangeMeta.label} />,
+    'top-played': <TopPlayed games={topFive} scope={rankingScope} onScope={setRankingScope} rangeLabel={rangeMeta.label}
+      excludeRoms={homeLayout.excludeRoms === true} onToggleRoms={() => updateLayout({ excludeRoms: homeLayout.excludeRoms !== true })}
+      summary={{ totalMinutes, gamesTouched: played.length, today: statGames.filter((game) => Number(game.lastPlayedAt || 0) >= Date.now() - 86400000).length, library: statGames.length }}
+      onSelect={onSelect} />,
+    news: <PinnedNews news={visibleNews} games={visibleTrackableGames} onOpen={setNewsDetail} rangeLabel={rangeMeta.label} />,
     'play-next': <PlayNext recommendations={recommendations} onSelect={onSelect} />,
     updates: <GameUpdates updates={visibleGameUpdates} onRefresh={() => refreshGameUpdates([], true)} onCancel={() => operations.current.updates?.cancel('Cancelled by the player.')} onResolve={(ids) => refreshGameUpdates(ids, true)} onSelect={onSelect} />,
     health: <LibraryHealth health={health} onOpenTidyUp={onOpenTidyUp} gameCount={games.length} />,
@@ -449,11 +461,17 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
     const width = gridColumns === HOME_WIDGET_GRID.desktop ? 480 : gridColumns === HOME_WIDGET_GRID.compact ? 420 : 300;
     return { x: (index % columns) * (width + HOME_GRID_GAP), y: Math.floor(index / columns) * 348, width, height: 332 };
   };
+  // The grid animates layout edits. News and clock updates leave placement alone.
+  const gridLayout = visibleWidgetIds.map(id => {
+    const size = widgetSize(id);
+    return [id, size?.cols, size?.rows].join(':');
+  }).join('|');
   const resolvedFreePositions = Object.fromEntries(visibleWidgetIds.map((id, index) => [id, freePositions[id] || fallbackFreePosition(index)]));
   const freeCanvasWidth = Math.max(320, ...Object.values(resolvedFreePositions).map((position) => Number(position.x || 0) + Number(position.width || 0) + 24));
   const freeCanvasHeight = Math.max(homeCanvasHeight(homeLayout.freeCanvasHeight), ...Object.values(resolvedFreePositions).map((position) => Number(position.y || 0) + Number(position.height || 0) + 24));
   return <section className="flex h-full flex-col overflow-y-auto px-6 py-6 lg:px-9" data-testid="home-hub">
-    <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+    <header className="relative mb-5 flex flex-wrap items-end justify-between gap-3">
+      <SpecialThemeTrim theme={specialTheme} />
       <div><p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[rgb(var(--accent-2))]">Your NEO-LIB</p><h1 className="font-display text-4xl font-black tracking-tight">Home</h1><p className="mt-1.5 text-[13px] text-muted">Your games, your time, and the updates that matter.</p></div>
       <div className="flex flex-wrap justify-end gap-2">
         {hasPrivateCategories && <button type="button" onClick={onPanicLock} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-400/60 bg-red-400/[0.09] px-3 text-xs font-bold text-red-200 shadow-[0_0_16px_-7px_rgba(248,113,113,.95)] transition hover:bg-red-400/[0.18] hover:text-red-100" title="Lock every private category and return to a safe Library view" aria-label="Lock private categories"><ShieldCheck size={15} />Lock private</button>}
@@ -467,7 +485,7 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
     {layoutUnlocked && <div className="mb-4 flex items-center gap-3 rounded-xl border border-[rgb(var(--accent)/0.48)] bg-[rgb(var(--accent)/0.09)] px-4 py-3" role="status" data-testid="home-layout-editing"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[rgb(var(--accent)/0.18)] text-[rgb(var(--accent-2))]"><Move size={15} /></span><div className="min-w-0 flex-1"><p className="text-xs font-black text-ink">Widget canvas unlocked · {snapToGrid ? 'snapping to grid' : 'free placement'}</p><p className="mt-0.5 text-[10px] text-muted">Drag any widget title bar and use its corner grip to resize. Turn snapping off to place and overlap widgets freely. Right-click a title bar for more actions.</p></div><span className="font-mono text-[10px] text-muted">{snapToGrid ? `${gridColumns} columns` : 'Free canvas'}</span></div>}
     <div className="shrink-0 overflow-auto rounded-2xl [scrollbar-color:rgb(var(--accent))_transparent] [scrollbar-width:thin]">
       <div ref={homeGridHostRef} className={`${snapToGrid ? 'grid grid-flow-row-dense gap-3' : 'relative'} ${layoutUnlocked ? 'bg-[linear-gradient(rgb(var(--border)/0.16)_1px,transparent_1px),linear-gradient(90deg,rgb(var(--border)/0.16)_1px,transparent_1px)] bg-[size:24px_24px] p-2' : ''}`} style={snapToGrid ? { gridTemplateColumns: `repeat(${gridColumns}, minmax(0, 1fr))`, gridAutoRows: `${HOME_GRID_ROW_HEIGHT}px` } : { width: `${freeCanvasWidth}px`, height: `${freeCanvasHeight}px` }} data-home-canvas data-home-grid={snapToGrid ? 'snap' : 'free'} data-home-grid-columns={gridColumns} data-home-layout-unlocked={layoutUnlocked ? 'true' : 'false'} data-home-snap={snapToGrid ? 'true' : 'false'}>
-        {visibleWidgetIds.length ? visibleWidgetIds.map((id, index) => <HomePane key={id} id={id} widgetDefinition={widgetDefinitions[id]} {...paneProps} titleTweaks={homeTitleTweaks(homeLayout, id)} contentSize={homeContentSize(homeLayout, id)} freePosition={resolvedFreePositions[id]} stackIndex={index}>{layoutEditor && paneContent[id] ? null : paneContent[id] || communityPaneContent[id]}</HomePane>) : <p className="p-8 text-center text-xs text-muted">Every Home widget is hidden. Open Edit widgets → Rearrange widgets to bring one back.</p>}
+        {visibleWidgetIds.length ? visibleWidgetIds.map((id, index) => <HomePane key={id} id={id} widgetDefinition={widgetDefinitions[id]} {...paneProps} gridLayout={gridLayout} titleTweaks={homeTitleTweaks(homeLayout, id)} contentSize={homeContentSize(homeLayout, id)} freePosition={resolvedFreePositions[id]} stackIndex={index}>{layoutEditor && paneContent[id] ? null : paneContent[id] || communityPaneContent[id]}</HomePane>) : <p className="p-8 text-center text-xs text-muted">Every Home widget is hidden. Open Edit widgets → Rearrange widgets to bring one back.</p>}
       </div>
     </div>
     {dragGhost && renderForegroundPortal(<div ref={dragGhostRef} className="pointer-events-none fixed z-[300] select-none overflow-hidden rounded-xl border-2 border-[rgb(var(--accent))] bg-[rgb(var(--panel)/0.94)] text-ink shadow-[0_0_0_4px_rgb(var(--accent)/0.22),0_24px_55px_rgb(0_0_0/0.5),0_0_32px_rgb(var(--accent)/0.5)] backdrop-blur-xl" style={{ left: dragGhost.left, top: dragGhost.top, width: dragGhost.width, height: dragGhost.height }} aria-hidden="true" data-testid="home-widget-drag-ghost"><div className="flex h-9 items-center gap-2 border-b border-[rgb(var(--accent)/0.5)] bg-[rgb(var(--accent)/0.18)] px-3"><GripVertical size={15} className="text-[rgb(var(--accent-2))]" /><span className="min-w-0 flex-1 truncate text-xs font-black uppercase tracking-wide">{dragGhost.label}</span><span className="rounded bg-[rgb(var(--accent)/0.22)] px-1.5 py-0.5 font-mono text-[10px]">{dragGhost.size?.cols}×{dragGhost.size?.rows}</span></div><div className="grid h-[calc(100%-36px)] place-items-center text-xs font-bold text-muted"><span className="inline-flex items-center gap-2"><Move size={18} className="text-[rgb(var(--accent))]" />Moving widget · release to place</span></div></div>)}
@@ -482,18 +500,48 @@ export default function HomeHub({ games = [], favoriteIds = [], lockedGameCatego
       onCancel={() => setLayoutEditor(null)} onSave={draft => { updateLayout(homeEditorSavePatch(homeLayout, draft, activePaneIds)); setLayoutEditor(null); }} />}
   </section>;
 }
-function RailButton({ children, onClick }) { return <button onClick={onClick} className="grid h-7 w-7 place-items-center rounded-md border border-[rgb(var(--border))] text-muted hover:border-[rgb(var(--accent)/0.55)] hover:text-ink">{children}</button>; }
-
-// News is intentionally a compact fixed rail. It belongs directly below the
-// player's Top 5 rather than competing with the full-size movable dashboard
-// cards, and it remains separate from the Updates section beneath it.
-function PinnedNews({ news, railRef, onScroll, onOpen, onHide, rangeLabel }) {
-  return <section className="mb-10 rounded-2xl border border-t-2 border-[rgb(var(--accent)/0.76)] bg-[linear-gradient(112deg,rgb(var(--accent)/0.18),rgb(var(--panel)/0.40)_46%,rgb(var(--accent-2)/0.12))] px-5 py-4 shadow-[0_0_40px_-24px_rgb(var(--accent)),0_18px_46px_-38px_rgb(var(--accent-2))]" data-testid="home-pinned-news">
-    <div className="mb-3.5 flex items-center justify-between gap-2"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl border border-[rgb(var(--accent-2)/0.46)] bg-[rgb(var(--accent-2)/0.14)] shadow-[0_0_18px_-4px_rgb(var(--accent-2))]"><Newspaper size={18} className="text-[rgb(var(--accent-2))]" /></span><div><p className="text-[10px] font-black uppercase tracking-[0.25em] text-[rgb(var(--accent-2))]">Weekly game news</p><h2 className="mt-0.5 text-base font-black tracking-wide">What changed in your library</h2><p className="mt-0.5 text-[10.5px] text-muted">Fresh patch notes, updates, and stories · {rangeLabel.toLowerCase()}</p></div></div><div className="flex items-center gap-1"><RailButton onClick={() => onScroll(-1)}><ChevronLeft size={13} /></RailButton><RailButton onClick={() => onScroll(1)}><ChevronRight size={13} /></RailButton>{onHide && <button onClick={onHide} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-[rgb(var(--accent)/0.12)] hover:text-ink" title="Hide This Week's News"><EyeOff size={13} /></button>}</div></div>
-    <div ref={railRef} onWheel={(event) => { if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) { event.currentTarget.scrollLeft += event.deltaY; event.preventDefault(); } }} className="flex gap-3 overflow-x-auto pb-1 [scrollbar-color:rgb(var(--accent))_transparent] [scrollbar-width:thin]">
-      {news.loading && <p className="px-1 py-3 text-xs text-muted">Loading this week’s game news…</p>}
-      {!news.loading && !news.items.length && <p className={`px-1 py-3 text-xs ${news.error ? 'text-amber-200' : 'text-muted'}`}>{news.error || `No game news in ${rangeLabel.toLowerCase()} yet.`}</p>}
-      {news.items.map((item) => <button key={item.id} onClick={() => !item.homeLocked && onOpen?.(item)} disabled={item.homeLocked} className={`group flex w-[min(430px,84vw)] shrink-0 gap-3.5 rounded-xl border border-[rgb(var(--border)/0.75)] bg-[rgb(var(--surface)/0.34)] p-3 text-left transition ${item.homeLocked ? 'cursor-default' : 'hover:-translate-y-0.5 hover:border-[rgb(var(--accent)/0.72)] hover:bg-[rgb(var(--surface)/0.58)]'}`}><NewsCover item={item} /><span className="min-w-0 flex-1"><p className="text-[10.5px] font-bold text-[rgb(var(--accent-2))]">{item.gameName || 'Game update'} · {relative(item.date)}</p><h3 className="mt-1 line-clamp-2 text-[14px] font-black leading-snug group-hover:text-[rgb(var(--accent))]">{item.title}</h3>{item.snippet && <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted">{item.snippet}</p>}</span></button>)}
+function PinnedNews({ news, games, onOpen, rangeLabel }) {
+  const rail = React.useRef(null);
+  React.useEffect(() => {
+    const node = rail.current;
+    // Hand the wheel back to Home at either end of the stories.
+    const wheel = event => {
+      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      const last = node.scrollWidth - node.clientWidth;
+      if (event.deltaY > 0 ? node.scrollLeft >= last - 1 : node.scrollLeft <= 0) return;
+      node.scrollLeft += event.deltaY;
+      event.preventDefault();
+    };
+    node.addEventListener('wheel', wheel, { passive: false });
+    return () => node.removeEventListener('wheel', wheel);
+  }, []);
+  const covers = React.useMemo(() => new Map(games.map(game => [game.id,
+    game.headerImage || game.hero || game.background || game.coverUrl])), [games]);
+  const step = direction => {
+    const list = rail.current;
+    const [first, next] = list?.querySelectorAll('button') || [];
+    if (next) list.scrollBy({ left: direction * (next.offsetLeft - first.offsetLeft), behavior: 'smooth' });
+  };
+  return <section className="home-stories" data-testid="home-pinned-news">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 text-xs text-muted">
+      <p>Updates from your games · {rangeLabel}</p>
+      {news.items.length > 1 && <div className="flex items-center gap-2">
+        <button type="button" aria-label="Previous story" className="p-1 hover:text-ink" onClick={() => step(-1)}><ChevronLeft size={17} /></button>
+        <button type="button" aria-label="Next story" className="p-1 hover:text-ink" onClick={() => step(1)}><ChevronRight size={17} /></button>
+      </div>}
+    </div>
+    {news.loading && <p className="py-3 text-xs text-muted">Loading game news…</p>}
+    {!news.loading && !news.items.length && <p className={news.error ? 'py-3 text-xs text-amber-200' : 'py-3 text-xs text-muted'}>
+      {news.error || `No game news in ${rangeLabel.toLowerCase()} yet.`}
+    </p>}
+    <div ref={rail} className="home-stories-list">
+      {news.items.map(item => <button type="button" key={item.id} disabled={item.homeLocked}
+        onClick={() => !item.homeLocked && onOpen?.(item)} className="home-story">
+        <NewsCover item={item} cover={covers.get(item.gameId)} />
+        <span className="home-story-byline block truncate text-[11px] font-bold">{item.gameName || 'Game update'} · {relative(item.date)}</span>
+        <span className="home-story-title mt-1 line-clamp-2 text-[15px] font-bold leading-snug text-ink">{item.title}</span>
+        {item.snippet && <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted">{item.snippet}</span>}
+      </button>)}
     </div>
   </section>;
 }
@@ -521,7 +569,7 @@ function GameUpdates({ updates, onRefresh, onCancel, onResolve, onSelect }) {
         : item.sourceKind === 'watch-page'
           ? `New update · ${item.currentVersion} → ${item.latestVersion}`
           : `New update · ${item.platform} · ${size(item.remainingBytes)} remaining`;
-      return <div key={item.id} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${needsComparison ? 'border-amber-300/35 bg-amber-300/[0.065]' : 'border-emerald-400/30 bg-emerald-400/[0.055]'}`}>
+      return <div key={item.id} className={`flex items-center gap-2 border-l-2 px-2.5 py-2 ${needsComparison ? 'border-amber-300/35 bg-amber-300/[0.065]' : 'border-emerald-400/30 bg-emerald-400/[0.055]'}`}>
         <button onClick={() => !item.homeLocked && onSelect?.(item.id)} disabled={item.homeLocked} className={`min-w-0 flex-1 text-left ${item.homeLocked ? 'cursor-default' : ''}`}>
           <span className="block truncate text-[11px] font-black text-ink">{item.name}</span>
           <span className={`mt-0.5 block text-[9px] font-bold uppercase tracking-wide ${tone === 'amber' ? 'text-amber-200' : 'text-emerald-300'}`}>{detail}</span>
@@ -535,10 +583,50 @@ function GameUpdates({ updates, onRefresh, onCancel, onResolve, onSelect }) {
     </div>
   </section><UpdateHistoryModal item={historyItem} onClose={() => setHistoryItem(null)} /></>;
 }
-function TopPlayed({ games, scope, onScope, rangeLabel, summary, onSelect, onHide }) {
-  return <section className="mx-auto mb-6 w-full max-w-5xl rounded-2xl border border-[rgb(var(--accent)/0.34)] bg-[linear-gradient(110deg,rgb(var(--accent)/0.13),rgb(var(--panel)/0.44)_44%,rgb(var(--accent-2)/0.09))] p-4 shadow-[0_0_34px_-22px_rgb(var(--accent))]" data-testid="home-top-played"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-2.5"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[rgb(var(--accent)/0.16)]"><Trophy size={17} className="text-[rgb(var(--accent))]" /></span><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[rgb(var(--accent-2))]">Your favorites in motion</p><h2 className="text-sm font-black">Top 5 played</h2></div></div><div className="flex items-center gap-2"><div className="flex rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface)/0.38)] p-0.5 text-[10px] font-bold"><button onClick={() => onScope('period')} className={`rounded-md px-2.5 py-1.5 ${scope === 'period' ? 'bg-[rgb(var(--accent)/0.20)] text-ink' : 'text-muted'}`}>{rangeLabel}</button><button onClick={() => onScope('all')} className={`rounded-md px-2.5 py-1.5 ${scope === 'all' ? 'bg-[rgb(var(--accent)/0.20)] text-ink' : 'text-muted'}`}>All time</button></div>{onHide && <button onClick={onHide} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-[rgb(var(--accent)/0.12)] hover:text-ink" title="Hide Top 5 played"><EyeOff size={13} /></button>}</div></div><div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 border-y border-[rgb(var(--border)/0.46)] py-2 text-[10px] text-muted"><span className="font-bold uppercase tracking-[0.14em] text-[rgb(var(--accent-2))]">{rangeLabel} at a glance</span><span><b className="text-ink">{hours(summary?.totalMinutes)}</b> played</span><span><b className="text-ink">{summary?.gamesTouched || 0}</b> games touched</span><span><b className="text-ink">{summary?.today || 0}</b> today</span><span><b className="text-ink">{summary?.library || 0}</b> in Library</span></div>{games.length ? <ol className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">{games.map((game, index) => <li key={game.id}><button onClick={() => onSelect?.(game.id)} className="group flex w-full items-center gap-2.5 rounded-xl border border-[rgb(var(--border)/0.8)] bg-[rgb(var(--surface)/0.34)] p-2.5 text-left transition hover:-translate-y-0.5 hover:border-[rgb(var(--accent)/0.6)] hover:bg-[rgb(var(--surface)/0.58)]"><span className="w-4 font-mono text-[10px] font-black text-[rgb(var(--accent-2))]">{index + 1}</span><Cover game={game} className="h-10 w-[68px]" /><span className="min-w-0 flex-1"><span className="block truncate text-[11px] font-black group-hover:text-[rgb(var(--accent))]">{game.name}</span><span className="mt-0.5 block text-[9.5px] text-muted">{PLATFORM[platformOf(game)]}</span><span className="mt-1 block text-[11px] font-bold text-[rgb(var(--accent-2))]">{hours(game.playtime)}</span></span></button></li>)}</ol> : <p className="mt-4 text-center text-xs text-muted">Import or track playtime to begin your ranking.</p>}</section>;
+function TopPlayed({ games, scope, onScope, rangeLabel, summary, onSelect, excludeRoms, onToggleRoms }) {
+  return <section className="home-ranking" data-testid="home-top-played">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-xs">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted">
+        <span><b className="text-ink">{summary.gamesTouched}</b> {summary.gamesTouched === 1 ? 'game' : 'games'} played {rangeLabel.toLowerCase()}</span>
+        <span><b className="text-ink">{hours(summary.totalMinutes)}</b> lifetime on these games</span>
+        {rangeLabel !== 'Today' && <span><b className="text-ink">{summary.today}</b> today</span>}
+        <span><b className="text-ink">{summary.library}</b> in Library</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+        <label className="flex cursor-pointer items-center gap-2 text-muted hover:text-ink">
+          <input type="checkbox" checked={excludeRoms} onChange={onToggleRoms} />
+          Exclude ROMs from statistics
+        </label>
+        <div className="flex items-center gap-3 font-bold" role="group" aria-label="Rank games">
+          {['period', 'all'].map(key => <button key={key} type="button" aria-pressed={scope === key}
+            onClick={() => onScope(key)}
+            className="border-b-2 border-transparent py-1 text-muted transition hover:text-ink">
+            {key === 'period' ? rangeLabel : 'All time'}
+          </button>)}
+        </div>
+      </div>
+    </div>
+    {games.length ? <ol className="home-ranking-list">
+      {games.map((game, index) => <li key={game.id} className="min-w-0">
+        <button type="button" className="home-rank" onClick={() => onSelect?.(game.id)}>
+          <span className="home-rank-art">
+            <Cover game={game} className="h-full w-full" />
+            <span className="home-rank-number">{index + 1}</span>
+          </span>
+          <span className="block min-w-0">
+            <span className="home-rank-title block truncate text-sm font-bold text-ink" title={game.name}>{game.name}</span>
+            <span className="mt-1 flex items-center justify-between gap-2 text-xs">
+              <span className="truncate text-muted">{PLATFORM[platformOf(game)]}</span>
+              <b className="home-rank-time">{hours(game.playtime)}</b>
+            </span>
+          </span>
+        </button>
+      </li>)}
+    </ol> : <p className="py-5 text-sm text-muted">Import or track playtime to begin your ranking.</p>}
+  </section>;
 }
-function HomePane({ id, widgetDefinition, children, contentSize = 100, titleTweaks, paneOrder, draggedPane, dragInsertion, startPaneDrag, togglePane, layoutUnlocked, setLayoutUnlocked, gridColumns, snapToGrid, sizeForWidget, onResize, onResetSize, freePosition, stackIndex, onFreePosition, onBringFront, onToggleSnap }) {
+
+function HomePane({ id, widgetDefinition, children, gridLayout, contentSize = 100, titleTweaks, paneOrder, draggedPane, dragInsertion, startPaneDrag, togglePane, layoutUnlocked, setLayoutUnlocked, gridColumns, snapToGrid, sizeForWidget, onResize, onResetSize, freePosition, stackIndex, onFreePosition, onBringFront, onToggleSnap }) {
   const widget = widgetDefinition || homeWidget(id);
   const WidgetIcon = HOME_WIDGET_ICONS[id] || Puzzle;
   const isDragging = draggedPane === id;
@@ -653,15 +741,15 @@ function HomePane({ id, widgetDefinition, children, contentSize = 100, titleTwea
   const [widgetAccent, widgetAccentSoft] = HOME_WIDGET_ACCENTS[id] || ['148 163 184', '203 213 225'];
   const widgetStyle = { ...placementStyle, '--accent': widgetAccent, '--accent-2': widgetAccentSoft };
   const titleStyle = homeTitleStyles(titleTweaks);
-  return <motion.div layout={snapToGrid && !isDragging} transition={{ layout: { duration: 0.22, ease: 'easeOut' } }} style={widgetStyle} className={`group/homepane flex min-h-0 flex-col overflow-hidden rounded-xl border bg-[linear-gradient(135deg,rgb(var(--accent)/0.055),rgb(var(--surface)/0.10)_48%,rgb(var(--accent-2)/0.025))] transition ${snapToGrid ? 'relative' : ''} ${isDragging && snapToGrid ? 'pointer-events-none border-dashed border-[rgb(var(--accent)/0.8)] bg-[rgb(var(--accent)/0.1)]' : movingFreely || resizing ? 'border-[rgb(var(--accent))] ring-2 ring-[rgb(var(--accent)/0.85)] shadow-[0_0_28px_rgb(var(--accent)/0.5)]' : layoutUnlocked ? 'border-[rgb(var(--accent)/0.42)] ring-1 ring-[rgb(var(--accent)/0.10)]' : 'border-[rgb(var(--accent)/0.22)] shadow-[0_10px_30px_-28px_rgb(var(--accent)/0.7)]'}`} data-home-pane-id={id} data-home-widget-held={isDragging || movingFreely || resizing ? 'true' : 'false'} data-home-widget-size={sizeLabel} data-testid={`home-pane-${id}`}>
-    <div onPointerDown={startMove} onPointerMove={moveFree} onPointerUp={finishFreeMove} onPointerCancel={cancelFreeMove} onLostPointerCapture={cancelFreeMove} onContextMenu={openContextMenu} style={titleStyle.bar} className={`flex shrink-0 select-none items-center gap-2 border-b px-2 ${layoutUnlocked ? 'cursor-grab border-[rgb(var(--accent)/0.42)] bg-[rgb(var(--accent)/0.13)] active:cursor-grabbing' : 'border-[rgb(var(--accent)/0.24)] bg-[linear-gradient(90deg,rgb(var(--accent)/0.11),rgb(var(--surface)/0.20))]'}`} data-home-widget-titlebar={id}>
-      <GripVertical size={13} className={layoutUnlocked ? 'text-[rgb(var(--accent-2))]' : 'text-ink/65'} />
-      <WidgetIcon size={titleStyle.iconSize} strokeWidth={2.2} className="shrink-0 text-[rgb(var(--accent-2))] drop-shadow-[0_0_7px_rgb(var(--accent)/0.65)]" aria-hidden="true" />
+  return <motion.div layout={snapToGrid && !isDragging} layoutDependency={layoutUnlocked ? undefined : gridLayout} transition={{ layout: { duration: 0.22, ease: 'easeOut' } }} style={widgetStyle} className={`group/homepane flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border bg-[linear-gradient(125deg,rgb(var(--accent)/0.065),transparent_48%),linear-gradient(rgb(var(--panel)/0.54),rgb(var(--panel)/0.4))] transition ${snapToGrid ? 'relative' : ''} ${isDragging && snapToGrid ? 'pointer-events-none border-dashed border-[rgb(var(--accent)/0.8)] bg-[rgb(var(--accent)/0.1)]' : movingFreely || resizing ? 'border-[rgb(var(--accent))] ring-2 ring-[rgb(var(--accent)/0.85)] shadow-[0_0_28px_rgb(var(--accent)/0.5)]' : layoutUnlocked ? 'border-[rgb(var(--accent)/0.42)] ring-1 ring-[rgb(var(--accent)/0.10)]' : 'border-[rgb(var(--border)/0.34)]'}`} data-home-pane-id={id} data-home-widget-held={isDragging || movingFreely || resizing ? 'true' : 'false'} data-home-widget-size={sizeLabel} data-testid={`home-pane-${id}`}>
+    <div onPointerDown={startMove} onPointerMove={moveFree} onPointerUp={finishFreeMove} onPointerCancel={cancelFreeMove} onLostPointerCapture={cancelFreeMove} onContextMenu={openContextMenu} style={titleStyle.bar} className={`flex shrink-0 select-none items-center gap-2.5 px-4 py-2.5 ${layoutUnlocked ? 'border-b cursor-grab border-[rgb(var(--accent)/0.42)] bg-[rgb(var(--accent)/0.13)] active:cursor-grabbing' : ''}`} data-home-widget-titlebar={id}>
+      {layoutUnlocked && <GripVertical size={13} className="text-[rgb(var(--accent-2))]" />}
+      <WidgetIcon data-widget-symbol="" size={titleStyle.iconSize} strokeWidth={2.2} className="shrink-0 text-[rgb(var(--accent-2))] drop-shadow-[0_0_7px_rgb(var(--accent)/0.65)]" aria-hidden="true" />
       <span data-home-widget-title={id} style={titleStyle.text} className="min-w-0 flex-1 truncate font-black tracking-wide text-ink drop-shadow-[0_1px_1px_rgb(0_0_0/0.22)]" title={widget?.label || id}>{widget?.label || id}</span>
       {layoutUnlocked && <span className="font-mono text-[9px] font-bold text-ink/80">{sizeLabel}</span>}
-      <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={openContextMenuButton} className="grid h-6 w-6 place-items-center rounded text-ink/75 hover:bg-[rgb(var(--accent)/0.18)] hover:text-ink" aria-label={`Open ${widget?.label || id} widget menu`} title="Widget options"><Menu size={12} /></button>
+      <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={openContextMenuButton} className="grid h-6 w-6 place-items-center rounded text-ink/75 hover:bg-[rgb(var(--accent)/0.18)] hover:text-ink" aria-label={`Open ${widget?.label || id} widget menu`} title="Widget options"><Menu size={16} /></button>
     </div>
-    <div className={`min-h-0 flex-1 overflow-auto p-1.5 [scrollbar-color:rgb(var(--accent))_transparent] [scrollbar-width:thin] ${isDragging && snapToGrid ? 'invisible' : ''}`}><div className="home-widget-content-scale" style={{ zoom: contentSize / 100, minWidth: 0 }}>{children}</div></div>
+    <div className={`min-h-0 flex-1 overflow-auto ${widget?.kind === 'first-party' ? 'home-pane-body' : 'p-1.5'} [scrollbar-color:rgb(var(--accent))_transparent] [scrollbar-width:thin] ${isDragging && snapToGrid ? 'invisible' : ''}`}><div className="home-widget-content-scale" style={{ zoom: contentSize / 100, minWidth: 0 }}>{children}</div></div>
     {isDragging && snapToGrid && <span className="pointer-events-none absolute inset-8 grid place-items-center rounded-lg border border-dashed border-[rgb(var(--accent)/0.55)] text-xs font-bold text-[rgb(var(--accent-2))]">Drop {widget?.label || id} here</span>}
     {layoutUnlocked && WIDGET_RESIZE_DIRECTIONS.map((direction) => <button key={direction} type="button" data-resize-direction={direction} style={{ position: 'absolute', ...RESIZE_GRIP_POSITION[direction] }} onPointerDown={startResize} onPointerMove={moveResize} onPointerUp={finishResize} onPointerCancel={cancelResize} onLostPointerCapture={cancelResize} className={`z-30 grid h-5 w-5 touch-none place-items-center rounded-md border border-[rgb(var(--accent)/0.7)] bg-[rgb(var(--panel)/0.94)] text-[rgb(var(--accent-2))] shadow-[0_0_9px_rgb(var(--accent)/0.3)] ${direction === 'n' || direction === 's' ? 'cursor-ns-resize' : direction === 'e' || direction === 'w' ? 'cursor-ew-resize' : direction === 'ne' || direction === 'sw' ? 'cursor-nesw-resize' : 'cursor-nwse-resize'}`} aria-label={`Resize ${widget?.label || id} ${direction}`} title="Drag to resize"><Grip size={11} /></button>)}
     {insertionHere && <span className={`pointer-events-none absolute z-40 rounded-full bg-[rgb(var(--accent))] shadow-[0_0_12px_rgb(var(--accent))] ${insertionClass}`} />}
@@ -696,11 +784,14 @@ function Cover({ game, className = 'h-11 w-20' }) {
   const src = game.headerImage || game.coverUrl;
   return src ? <img src={src} alt="" className={`${className} shrink-0 rounded object-cover`} /> : <span className={`grid ${className} shrink-0 place-items-center rounded bg-[rgb(var(--surface)/0.8)] text-[10px] font-bold text-muted`}>{game.name?.slice(0, 2)}</span>;
 }
-function NewsCover({ item, compact = false }) {
-  const size = compact ? 'h-12 w-[84px] rounded-md text-[9px]' : 'h-16 w-[112px] rounded-lg text-[10px]';
-  if (item?.homeLocked) return <span className={`grid ${size} shrink-0 place-items-center border border-[rgb(var(--accent)/0.38)] bg-[rgb(var(--surface)/0.62)] px-1 text-center text-[rgb(var(--accent-2))]`}><LockKeyhole size={16} /><span className="mt-0.5 line-clamp-2 text-[7px] font-black uppercase leading-tight tracking-wide">{item.lockedCategoryName || 'Private category'}</span></span>;
-  const src = item.platform === 'steam' && item.appid ? `https://cdn.akamai.steamstatic.com/steam/apps/${item.appid}/capsule_184x69.jpg` : '';
-  return src ? <img src={src} alt="" className={`${size} shrink-0 object-cover`} onError={(event) => { event.currentTarget.style.display = 'none'; }} /> : <span className={`grid ${size} shrink-0 place-items-center bg-[rgb(var(--accent)/0.10)] font-bold uppercase tracking-wider text-[rgb(var(--accent-2))]`}>News</span>;
+function NewsCover({ item, cover }) {
+  const [failed, setFailed] = React.useState(null);
+  if (item.homeLocked) return <span className="home-story-art"><LockKeyhole size={18} />{item.lockedCategoryName || 'Private category'}</span>;
+  const src = cover || (item.platform === 'steam' && item.appid ? `https://cdn.akamai.steamstatic.com/steam/apps/${item.appid}/capsule_184x69.jpg` : '');
+  return <span className="home-story-art">
+    {src && failed !== src ? <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" onError={() => setFailed(src)} />
+      : <Newspaper size={24} aria-hidden="true" />}
+  </span>;
 }
 
 function NewsDetail({ item, onClose }) {
@@ -728,7 +819,7 @@ function ReleasedThisWeek({ releases, onRefresh, onCancel }) {
     : usingPopularFallback
       ? 'No major launch is verified — showing popular releases from the last 5 days.'
       : 'Major launches stay for 14 days; smaller verified releases expire after 5.';
-  return <section className="rounded-xl border border-[rgb(var(--border))] bg-[linear-gradient(130deg,rgb(var(--accent)/0.10),rgb(var(--panel)/0.35)_46%,rgb(var(--accent-2)/0.07))] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-2"><CalendarDays size={15} className="text-[rgb(var(--accent-2))]" /><div><h2 className="text-xs font-black uppercase tracking-[0.18em]">Recent Game Releases</h2><p className="mt-1 text-[10px] text-muted">{subtitle}</p></div></div><button onClick={releases.loading ? onCancel : onRefresh} className="inline-flex items-center gap-1.5 rounded-md border border-[rgb(var(--border))] px-2.5 py-1.5 text-[10px] font-bold text-muted hover:border-[rgb(var(--accent)/0.55)] hover:text-ink" title={releases.loading ? 'Cancel release discovery' : 'Refresh recent release discovery'}><RefreshCw size={11} className={releases.loading ? 'animate-spin text-[rgb(var(--accent))]' : ''} />{releases.loading ? 'Cancel' : 'Refresh'}</button></div>{(usingFallback || usingPopularFallback) && releases.items.length > 0 && <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[rgb(var(--accent-2)/0.35)] bg-[rgb(var(--accent-2)/0.10)] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-[rgb(var(--accent-2))]">{usingFallback ? 'Noteworthy picks · no major releases found' : 'Popular new releases · no major picks found'}</div>}{releases.loading && !releases.items.length ? <p className="mt-4 text-xs text-muted">Checking official publishers and Steam…</p> : releases.items.length ? <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{releases.items.map((release) => <button key={release.id} onClick={() => open(release)} className="group flex min-w-0 gap-3 rounded-lg border border-[rgb(var(--border)/0.75)] bg-[rgb(var(--surface)/0.34)] p-2.5 text-left hover:border-[rgb(var(--accent)/0.55)] hover:bg-[rgb(var(--surface)/0.60)]"><ReleaseArtwork key={`${release.id}-${release.image}`} release={release} /><span className="min-w-0 flex-1"><span className="flex items-start gap-1"><span className="line-clamp-2 flex-1 text-xs font-black leading-snug group-hover:text-[rgb(var(--accent))]">{release.title}</span><ExternalLink size={11} className="mt-0.5 shrink-0 text-muted" /></span><span className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-muted"><span>{release.platform}</span><span>{release.releaseDate}</span></span><span className="mt-1 block truncate text-[10px] font-bold text-[rgb(var(--accent-2))]">{release.why}</span></span></button>)}</div> : <p className="mt-4 text-xs leading-relaxed text-muted">{releases.error || 'No recent qualifying release was verified through the current official sources.'}</p>}<p className="mt-3 text-[9.5px] leading-relaxed text-muted/80">{releases.criteria || 'Discovery criteria appear after the first successful refresh.'}</p></section>;
+  return <section aria-label="Recent Game Releases" className="p-1"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted">{subtitle}</p><button onClick={releases.loading ? onCancel : onRefresh} className="inline-flex items-center gap-1.5 rounded-md border border-[rgb(var(--border))] px-2.5 py-1.5 text-[10px] font-bold text-muted hover:border-[rgb(var(--accent)/0.55)] hover:text-ink" title={releases.loading ? 'Cancel release discovery' : 'Refresh recent release discovery'}><RefreshCw size={11} className={releases.loading ? 'animate-spin text-[rgb(var(--accent))]' : ''} />{releases.loading ? 'Cancel' : 'Refresh'}</button></div>{(usingFallback || usingPopularFallback) && releases.items.length > 0 && <div className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[rgb(var(--accent-2)/0.35)] bg-[rgb(var(--accent-2)/0.10)] px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide text-[rgb(var(--accent-2))]">{usingFallback ? 'Noteworthy picks · no major releases found' : 'Popular new releases · no major picks found'}</div>}{releases.loading && !releases.items.length ? <p className="mt-4 text-xs text-muted">Checking official publishers and Steam…</p> : releases.items.length ? <div className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr))]">{releases.items.map((release) => <button key={release.id} onClick={() => open(release)} className="group flex min-w-0 gap-3 rounded-lg p-2 text-left hover:bg-[rgb(var(--accent)/0.07)]"><ReleaseArtwork key={`${release.id}-${release.image}`} release={release} /><span className="min-w-0 flex-1"><span className="flex items-start gap-1"><span className="line-clamp-2 flex-1 text-xs font-black leading-snug group-hover:text-[rgb(var(--accent))]">{release.title}</span><ExternalLink size={11} className="mt-0.5 shrink-0 text-muted" /></span><span className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-muted"><span>{release.platform}</span><span>{release.releaseDate}</span></span><span className="mt-1 block truncate text-[10px] font-bold text-[rgb(var(--accent-2))]">{release.why}</span></span></button>)}</div> : <p className="mt-4 text-xs leading-relaxed text-muted">{releases.error || 'No recent qualifying release was verified through the current official sources.'}</p>}<p className="mt-3 text-[9.5px] leading-relaxed text-muted/80">{releases.criteria || 'Discovery criteria appear after the first successful refresh.'}</p></section>;
 }
 
 function LibraryHealth({ health, onOpenTidyUp, gameCount = 0 }) {
@@ -739,10 +830,10 @@ function LibraryHealth({ health, onOpenTidyUp, gameCount = 0 }) {
     [health.missingReleaseDate, 'missing release dates', '#38bdf8'],
     [health.noLaunchTarget, 'no launch target', '#fb7185'], [health.duplicates, 'duplicate candidate', '#fbbf24'],
   ].filter(([count]) => count > 0);
-  return <section className="p-1"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-baseline gap-2"><span className="text-3xl font-black" style={{ color }}>{health.score}%</span><span className="text-xs text-muted">data quality · {gameCount} games · {health.failedChecks} gaps across {health.totalChecks} checks</span></div></div>{onOpenTidyUp && <button onClick={onOpenTidyUp} className="rounded-md border border-[rgb(var(--accent)/0.24)] px-2.5 py-1.5 text-[10px] font-bold text-muted hover:border-[rgb(var(--accent)/0.55)] hover:text-ink">Review games</button>}</div><div className="mt-3 h-2 overflow-hidden rounded-full bg-black/25"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${health.score}%`, background: `linear-gradient(90deg, ${color}, rgb(var(--accent-2)))`, boxShadow: `0 0 12px ${color}` }} /></div><div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"><HealthStat label="Portrait covers" value={`${Math.max(0, gameCount - health.missingArt)}/${gameCount}`} /><HealthStat label="Descriptions" value={`${Math.max(0, gameCount - health.missingDetails)}/${gameCount}`} /><HealthStat label="Genres" value={`${health.genreProfile}/${gameCount}`} /><HealthStat label="Launch targets" value={`${Math.max(0, gameCount - health.noLaunchTarget)}/${gameCount}`} /></div><div className="mt-3 flex flex-wrap gap-2">{issues.length ? issues.map(([count, label, issueColor]) => <span key={label} className="rounded-full border px-2 py-1 text-[10px] font-semibold" style={{ color: issueColor, borderColor: `${issueColor}55`, background: `${issueColor}12` }}>{count} {label}{count !== 1 ? 's' : ''}</span>) : <span className="text-xs text-[rgb(var(--accent-2))]">Everything looks healthy.</span>}</div></section>;
+  return <section className="p-1"><div className="flex flex-wrap items-start justify-between gap-3"><div><div className="flex items-baseline gap-2"><span className="text-3xl font-black" style={{ color }}>{health.score}%</span><span className="text-xs text-muted">data quality · {gameCount} games · {health.failedChecks} gaps across {health.totalChecks} checks</span></div></div>{onOpenTidyUp && <button onClick={onOpenTidyUp} className="rounded-md border border-[rgb(var(--accent)/0.24)] px-2.5 py-1.5 text-[10px] font-bold text-muted hover:border-[rgb(var(--accent)/0.55)] hover:text-ink">Review games</button>}</div><div className="mt-3 h-2 overflow-hidden rounded-full bg-black/25"><span className="block h-full rounded-full transition-all duration-500" style={{ width: `${health.score}%`, background: `linear-gradient(90deg, ${color}, rgb(var(--accent-2)))`, boxShadow: `0 0 12px ${color}` }} /></div><div className="mt-3 grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,92px),1fr))]"><HealthStat label="Portrait covers" value={`${Math.max(0, gameCount - health.missingArt)}/${gameCount}`} /><HealthStat label="Descriptions" value={`${Math.max(0, gameCount - health.missingDetails)}/${gameCount}`} /><HealthStat label="Genres" value={`${health.genreProfile}/${gameCount}`} /><HealthStat label="Launch targets" value={`${Math.max(0, gameCount - health.noLaunchTarget)}/${gameCount}`} /></div><div className="mt-3 flex flex-wrap gap-2">{issues.length ? issues.map(([count, label, issueColor]) => <span key={label} className="rounded-full border px-2 py-1 text-[10px] font-semibold" style={{ color: issueColor, borderColor: `${issueColor}55`, background: `${issueColor}12` }}>{count} {label}{count !== 1 ? 's' : ''}</span>) : <span className="text-xs text-[rgb(var(--accent-2))]">Everything looks healthy.</span>}</div></section>;
 }
 
-function HealthStat({ label, value }) { return <div className="rounded-lg border border-[rgb(var(--border)/0.6)] bg-[rgb(var(--surface)/0.25)] px-2.5 py-2"><span className="block text-[9px] font-bold uppercase tracking-wide text-muted">{label}</span><span className="mt-0.5 block text-xs font-black text-ink">{value}</span></div>; }
+function HealthStat({ label, value }) { return <div className="min-w-0 py-1"><span className="block text-[9px] font-bold uppercase tracking-wide text-muted">{label}</span><span className="mt-0.5 block text-xs font-black text-ink">{value}</span></div>; }
 
 function LibraryHealthBlob({ health, onOpenTidyUp }) {
   const color = health.score >= 85 ? '#4ade80' : health.score >= 65 ? '#fbbf24' : '#fb4b5c';
@@ -758,7 +849,12 @@ function readableBytes(bytes) { const value = Number(bytes || 0); if (value < 10
 
 function StorageCentre({ games, storage, onScan, onCancel, onSelect }) {
   const [openError, setOpenError] = React.useState('');
-  const results = storage.results.map((entry) => ({ ...entry, game: games.find((game) => game.id === entry.id) || { id: entry.id, name: entry.name || 'Unknown game' } })).sort((a, b) => Number(b.bytes) - Number(a.bytes));
+  const results = React.useMemo(() => {
+    const byId = new Map(games.map(game => [game.id, game]));
+    return storage.results.map(entry => ({
+      ...entry, game: byId.get(entry.id) || { id:entry.id, name:entry.name || 'Unknown game' },
+    })).sort((a, b) => Number(b.bytes) - Number(a.bytes));
+  }, [games, storage.results]);
   const total = results.reduce((sum, entry) => sum + Number(entry.bytes || 0), 0);
   const mods = results.reduce((sum, entry) => sum + Number(entry.modBytes || 0), 0);
   const hasEstimate = results.some((entry) => entry.truncated);
@@ -768,7 +864,7 @@ function StorageCentre({ games, storage, onScan, onCancel, onSelect }) {
     const result = await window.api?.openPath?.(entry.root);
     if (!result?.ok) setOpenError(result?.error || `Could not open ${entry.root || 'this measured folder'}.`);
   };
-  return <section className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.34)] p-4"><div className="flex flex-wrap items-start justify-between gap-3"><div className="flex items-center gap-2"><HardDrive size={15} className="text-[rgb(var(--accent))]" /><div><h2 className="text-xs font-black uppercase tracking-[0.18em]">Storage control centre</h2><p className="mt-1 text-[10px] text-muted">Validated game folders and recognised mod folders only—read-only.</p></div></div><button onClick={storage.loading ? onCancel : onScan} className="inline-flex items-center gap-1.5 rounded-md border border-[rgb(var(--border))] px-2.5 py-1.5 text-[10px] font-bold text-muted hover:border-[rgb(var(--accent)/0.55)] hover:text-ink"><RefreshCw size={11} className={storage.loading ? 'animate-spin text-[rgb(var(--accent))]' : ''} />{storage.loading ? 'Cancel' : storage.scannedAt ? 'Rescan' : 'Scan sizes'}</button></div>{storage.error && <p className="mt-3 rounded-lg border border-amber-300/30 bg-amber-300/[0.07] px-3 py-2 text-[10px] text-amber-200">{storage.error}</p>}{storage.scannedAt ? <><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2"><Stat label="Folders measured" value={results.length} /><Stat label="Total" value={`${hasEstimate ? '≥ ' : ''}${readableBytes(total)}`} /><Stat label="Mod content" value={readableBytes(mods)} /></div>{openError && <p className="mt-3 rounded-lg border border-red-400/30 bg-red-400/[0.07] px-3 py-2 text-[10px] text-red-200">{openError}</p>}{storage.skipped?.length > 0 && <div className="mt-3 rounded-lg border border-amber-300/25 bg-amber-300/[0.05] px-3 py-2"><p className="text-[10px] font-bold text-amber-200">{storage.skipped.length} launch target{storage.skipped.length === 1 ? '' : 's'} skipped instead of guessing.</p><p className="mt-0.5 truncate text-[9.5px] text-muted" title={storage.skipped.slice(0, 3).map((item) => `${item.name}: ${item.reason}`).join(' · ')}>{storage.skipped.slice(0, 3).map((item) => `${item.name}: ${item.reason}`).join(' · ')}</p></div>}<div className="mt-3 max-h-[430px] space-y-1.5 overflow-y-auto pr-1" data-testid="storage-results-list">{results.map((entry) => <div key={entry.id} className="flex items-center gap-2 rounded-lg border border-[rgb(var(--border)/0.68)] bg-[rgb(var(--surface)/0.23)] p-2 transition hover:border-[rgb(var(--accent)/0.45)]"><button onClick={() => onSelect?.(entry.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left"><Cover game={entry.game} className="h-8 w-14" /><span className="min-w-0 flex-1"><span className="block truncate text-[11px] font-black text-ink">{entry.game.name}</span><span className="mt-0.5 block truncate font-mono text-[8.5px] text-muted" title={entry.game.homeLocked ? 'Protected folder' : entry.root}>{entry.game.homeLocked ? 'Protected folder' : entry.root}</span><span className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[8.5px] text-muted"><span>{Number.isFinite(entry.files) ? `${entry.files.toLocaleString()} files` : 'Saved measurement'}</span>{entry.modBytes > 0 && <span className="text-[rgb(var(--accent-2))]">mods {readableBytes(entry.modBytes)}</span>}{entry.truncated && <span className="text-amber-200">partial scan</span>}</span></span></button><div className="flex shrink-0 items-center gap-2"><span className="font-mono text-[10px] font-bold text-ink">{entry.truncated ? '≥ ' : ''}{readableBytes(entry.bytes)}</span>{entry.game.homeLocked ? <span className="inline-flex h-7 items-center rounded-md border border-[rgb(var(--accent)/0.35)] px-2 text-[9px] font-bold text-[rgb(var(--accent-2))]">Locked</span> : <button disabled={!entry.root} onClick={() => openFolder(entry)} className="inline-flex h-7 items-center gap-1 rounded-md border border-[rgb(var(--border))] px-2 text-[9px] font-bold text-[rgb(var(--accent-2))] hover:border-[rgb(var(--accent)/0.55)] hover:text-ink" title={entry.root ? `Open measured folder: ${entry.root}` : 'Rescan to save folder details'}><FolderOpen size={11} />Open</button>}</div></div>)}{!results.length && <p className="rounded-lg border border-dashed border-[rgb(var(--border))] p-4 text-center text-xs text-muted">No valid game folders were measured. Review the skipped launch targets above, then use Customize to correct a game’s executable.</p>}</div><p className="mt-2 text-[9px] leading-relaxed text-muted/85">Every size is tied to the shown folder. “Partial scan” means NEO-LIB stopped at its safety limit, so the displayed total is at least that large.</p></> : <p className="mt-4 text-xs leading-relaxed text-muted">Scan when you want a current view. NEO-LIB never crawls entire drives; it walks only validated configured game folders.</p>}</section>;
+  return <section className="p-1"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted">Read-only scan of game and mod folders</p><button onClick={storage.loading ? onCancel : onScan} className="inline-flex items-center gap-1.5 rounded-md border border-[rgb(var(--border))] px-2.5 py-1.5 text-[10px] font-bold text-muted hover:border-[rgb(var(--accent)/0.55)] hover:text-ink"><RefreshCw size={11} className={storage.loading ? 'animate-spin text-[rgb(var(--accent))]' : ''} />{storage.loading ? 'Cancel' : storage.scannedAt ? 'Rescan' : 'Scan sizes'}</button></div>{storage.error && <p className="mt-3 rounded-lg border border-amber-300/30 bg-amber-300/[0.07] px-3 py-2 text-[10px] text-amber-200">{storage.error}</p>}{storage.scannedAt ? <><div className="mt-3 flex flex-wrap gap-x-5 gap-y-2"><Stat label="Folders measured" value={results.length} /><Stat label="Total" value={`${hasEstimate ? '≥ ' : ''}${readableBytes(total)}`} /><Stat label="Mod content" value={readableBytes(mods)} /></div>{openError && <p className="mt-3 rounded-lg border border-red-400/30 bg-red-400/[0.07] px-3 py-2 text-[10px] text-red-200">{openError}</p>}{storage.skipped?.length > 0 && <div className="mt-3 rounded-lg border border-amber-300/25 bg-amber-300/[0.05] px-3 py-2"><p className="text-[10px] font-bold text-amber-200">{storage.skipped.length} launch target{storage.skipped.length === 1 ? '' : 's'} skipped instead of guessing.</p><p className="mt-0.5 truncate text-[9.5px] text-muted" title={storage.skipped.slice(0, 3).map((item) => `${item.name}: ${item.reason}`).join(' · ')}>{storage.skipped.slice(0, 3).map((item) => `${item.name}: ${item.reason}`).join(' · ')}</p></div>}<div className="mt-3 max-h-[430px] space-y-1.5 overflow-y-auto pr-1" data-testid="storage-results-list"><GameBlocks games={results} estimate={rows => rows * 56 - 6}>{entry => <div key={entry.id} data-storage-game={entry.id} className="mb-1.5 last:mb-0 flex items-center gap-2 rounded-lg py-[9px] px-1 transition hover:bg-[rgb(var(--accent)/0.07)]"><button onClick={() => onSelect?.(entry.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left"><Cover game={entry.game} className="h-8 w-14" /><span className="min-w-0 flex-1"><span className="block truncate text-[11px] font-black text-ink">{entry.game.name}</span><span className="mt-0.5 block truncate font-mono text-[8.5px] text-muted" title={entry.game.homeLocked ? 'Protected folder' : entry.root}>{entry.game.homeLocked ? 'Protected folder' : entry.root}</span><span className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5 text-[8.5px] text-muted"><span>{Number.isFinite(entry.files) ? `${entry.files.toLocaleString()} files` : 'Saved measurement'}</span>{entry.modBytes > 0 && <span className="text-[rgb(var(--accent-2))]">mods {readableBytes(entry.modBytes)}</span>}{entry.truncated && <span className="text-amber-200">partial scan</span>}</span></span></button><div className="flex shrink-0 items-center gap-2"><span className="font-mono text-[10px] font-bold text-ink">{entry.truncated ? '≥ ' : ''}{readableBytes(entry.bytes)}</span>{entry.game.homeLocked ? <span className="inline-flex h-7 items-center rounded-md border border-[rgb(var(--accent)/0.35)] px-2 text-[9px] font-bold text-[rgb(var(--accent-2))]">Locked</span> : <button disabled={!entry.root} onClick={() => openFolder(entry)} className="inline-flex h-7 items-center gap-1 rounded-md border border-[rgb(var(--border))] px-2 text-[9px] font-bold text-[rgb(var(--accent-2))] hover:border-[rgb(var(--accent)/0.55)] hover:text-ink" title={entry.root ? `Open measured folder: ${entry.root}` : 'Rescan to save folder details'}><FolderOpen size={11} />Open</button>}</div></div>}</GameBlocks>{!results.length && <p className="py-4 text-center text-xs text-muted">No valid game folders were measured. Review the skipped launch targets above, then use Customize to correct a game’s executable.</p>}</div><p className="mt-2 text-[9px] leading-relaxed text-muted/85">Every size is tied to the shown folder. “Partial scan” means NEO-LIB stopped at its safety limit, so the displayed total is at least that large.</p></> : <p className="mt-4 text-xs leading-relaxed text-muted">Scan when you want a current view. NEO-LIB never crawls entire drives; it walks only validated configured game folders.</p>}</section>;
 }
 
 function GamingChronicle({ entries, onSelect }) {

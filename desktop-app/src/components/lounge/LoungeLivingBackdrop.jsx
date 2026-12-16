@@ -1,4 +1,6 @@
 import React from 'react';
+import { SpecialThemeScene } from '../SpecialThemeScene';
+import { isSpecialScene } from '../../themes/special-scenes.mjs';
 import { loungeBackgroundDisplayUrl } from './lounge-background-url.mjs';
 import LoungeArtworkPixels from './LoungeArtworkPixels';
 import LoungeAtmosphereLayer from './LoungeAtmosphereLayer';
@@ -50,7 +52,9 @@ const LoungeLivingBackdrop = React.memo(function LoungeLivingBackdrop({ theme, g
     : atmosphere?.reducedMotionAsset
       ? (custom ? customThemeAssetUrl(theme, atmosphere.reducedMotionAsset) : stockThemeFileUrl(theme, atmosphere.reducedMotionAsset))
       : '';
-  const artOpacity = Math.min(0.44, Math.max(0.12, (atmosphere?.opacity ?? 0.3) * 0.65));
+  // One artwork layer owns framing, opacity, colour grading and light samples.
+  const artOpacity = custom ? Math.min(0.44, Math.max(0.12, (atmosphere?.opacity ?? 0.3) * 0.65))
+    : Math.min(.76, (atmosphere?.opacity ?? .3) * .82);
   const flow = Math.max(0, Math.min(1, Number(flowOpacity) || 0));
   const seconds = Math.max(6, Math.min(60, Number(flowSeconds) || 18));
   const paceMultiplier = preferences?.ambientPace === 'slow' ? 1.7 : preferences?.ambientPace === 'lively' ? 0.72 : 1;
@@ -59,6 +63,7 @@ const LoungeLivingBackdrop = React.memo(function LoungeLivingBackdrop({ theme, g
   const motionStrength = motion === 'off' ? 0 : motion === 'subtle' ? 1 : 3;
   const mode = preferences?.backdropMode || 'theme';
   const sceneArt = mode === 'theme' ? loungeSceneArt(preferences?.specialTheme) : '';
+  const sceneTheme = mode === 'theme' ? (sceneArt ? preferences.specialTheme : theme) : '';
   const gameArt = [...(Array.isArray(game?.screenshots) ? game.screenshots : []), game?.headerImage, game?.background, game?.capsuleImage].find(value => typeof value === 'string' && value.trim() && !failedGameArt.includes(value)) || '';
   const screenRatio = viewport.width / Math.max(1, viewport.height);
   const artFit = preferences?.backgroundFit === 'fit' || (preferences?.backgroundFit !== 'fill' && screenRatio > artRatio * 1.18) ? 'contain' : 'cover';
@@ -85,8 +90,10 @@ const LoungeLivingBackdrop = React.memo(function LoungeLivingBackdrop({ theme, g
       const profile = mode === 'image' ? await preparedArtworkLighting(lightSource, source) : sampleArtworkLighting(source);
       area = profile.area;
     } catch { /* Cross-origin media uses a stable neutral light anchor. */ }
-    if (lightAnalysisCache.size >= 64) lightAnalysisCache.delete(lightAnalysisCache.keys().next().value);
-    lightAnalysisCache.set(lightSource, { ratio, area });
+    if (lightSource && lightSource.length <= 2048 && !/^data:/i.test(lightSource)) {
+      if (lightAnalysisCache.size >= 64) lightAnalysisCache.delete(lightAnalysisCache.keys().next().value);
+      lightAnalysisCache.set(lightSource, { ratio, area });
+    }
     if (currentLightSource.current !== lightSource) return;
     setBrightestArea(area); setSampledLightSource(lightSource);
   }, [lightSource, mode]);
@@ -115,7 +122,9 @@ const LoungeLivingBackdrop = React.memo(function LoungeLivingBackdrop({ theme, g
   // Lighting is sampled once per source, never on an animation/video timer.
   const paletteCanvas = 'radial-gradient(ellipse at 12% 15%, rgb(var(--accent) / 0.28), transparent 52%), radial-gradient(ellipse at 88% 80%, rgb(var(--accent-2) / 0.24), transparent 55%), linear-gradient(145deg, rgb(var(--grad-1)), rgb(var(--grad-2)))';
   const canvas = mode === 'light' ? 'linear-gradient(145deg, #e8f1ff, #c7d6e9)' : mode === 'dark' ? 'linear-gradient(145deg, #080e1a, #1c2940)' : sceneArt ? paletteCanvas : mode === 'theme' || mode === 'game' ? customThemeCanvas(theme) || paletteCanvas : paletteCanvas;
-  const imageOpacity = mode === 'image' || sceneArt ? (preferences?.backgroundOpacity ?? 65) / 100 : artOpacity * (preferences?.backgroundOpacity ?? 65) / 65;
+  const themeOpacity = isSpecialScene(sceneTheme) && loungeLevel > 0 ? Math.max(.72, artOpacity) : artOpacity;
+  const imageOpacity = mode === 'image' || sceneArt ? (preferences?.backgroundOpacity ?? 65) / 100
+    : themeOpacity * (preferences?.backgroundOpacity ?? 65) / 65;
   const backgroundMoves = animated;
   const waveLevel = Math.max(0, Math.min(4, Number(loungeLevel) || 0)) / 4;
   const waveStrength = Math.max(0, Math.min(300, Number(preferences?.waveStrength ?? 35) || 0));
@@ -150,7 +159,12 @@ const LoungeLivingBackdrop = React.memo(function LoungeLivingBackdrop({ theme, g
 return <div ref={backdropRef} className="lounge-living-backdrop pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true" data-lounge-backdrop-active={backgroundMoves ? 'true' : 'false'} data-lounge-backdrop-motion={preferences?.ambientMotion || 'drift'} data-lounge-user-motion={movingUserArt ? 'true' : 'false'} data-lounge-edge-pulse={animated && edgePulse > 0 ? 'true' : 'false'} style={{ ...loungeBackgroundMotionStyle(preferences?.backgroundUrl, preferences?.backgroundZoom, backgroundMotion), '--lounge-art-zoom-drift': String(backgroundZoom * (1 + 0.06 * sceneDrift)), '--lounge-art-zoom-near': String(backgroundZoom * (1 + 0.035 * sceneDrift)), '--lounge-art-zoom-far': String(backgroundZoom * (1 + 0.06 * sceneDrift)), '--lounge-scene-drift': sceneDrift, '--lounge-art-saturation': artSaturation, '--lounge-art-contrast': artContrast, '--lounge-chromatic-filter': chromaticAberration > 0 ? `url("#${chromaticFilterId}")` : 'brightness(1)', '--lounge-film-grain-opacity': filmGrain * 0.0055, '--lounge-temperature-color': artTemperature < 0 ? `rgb(80 155 255 / ${Math.abs(artTemperature) / 250})` : `rgb(255 169 86 / ${artTemperature / 250})`, '--lounge-ribbon-opacity': ribbonIntensity, '--lounge-ribbon-duration': `${duration * 100 / ribbonSpeed}s`, '--lounge-ribbon-y': `${ribbonPosition}%`, '--lounge-edge-opacity': edgeGlow, '--lounge-edge-width': `${edgeWidth}px`, '--lounge-edge-pulse': edgePulse, '--lounge-atmosphere-opacity': atmosphereOpacity, '--lounge-motion-strength': motionStrength, '--lounge-wave-strength': waveStrength / 100, '--lounge-wave-drift': waveDrift, '--lounge-light-bloom': lightBloom, '--lounge-bloom-spread': `${bloomSpread}%`, '--lounge-ray-blur': `${0.5 + raySoftness * 0.04}px`, '--lounge-shimmer-duration': `${shimmerDuration}s`, '--lounge-backdrop-art-opacity': Math.max(0, Math.min(1, imageOpacity)), '--lounge-backdrop-position-x': `${preferences?.backgroundPositionX ?? 50}%`, '--lounge-backdrop-position-y': `${preferences?.backgroundPositionY ?? 50}%`, '--lounge-bright-x': `${renderedBrightestArea.x}%`, '--lounge-bright-y': `${renderedBrightestArea.y}%`, '--lounge-bright-strength': renderedBrightestArea.strength, '--lounge-highlight-color': (renderedBrightestArea.color || [255, 255, 255]).join(' '), '--lounge-game-art-opacity': Math.min(0.9, (preferences?.backgroundOpacity ?? 65) / 100), '--lounge-backdrop-halo-opacity': ambientLightOpacity, '--lounge-backdrop-duration': `${duration}s`, '--lounge-wave-opacity': waveOpacity, '--lounge-light-rays': Math.max(0, Math.min(300, Number(preferences?.lightRays ?? 65))) / 100, '--lounge-highlight-pulse': (preferences?.highlightPulse ?? 55) / 100 }}>
     {chromaticAberration > 0 && <svg width="0" height="0" focusable="false" className="absolute" aria-hidden="true"><defs><filter id={chromaticFilterId} x="-2%" y="-2%" width="104%" height="104%" colorInterpolationFilters="sRGB"><feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red" /><feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="green" /><feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="blue" /><feOffset in="red" dx={chromaticOffset} result="redShift" /><feOffset in="blue" dx={-chromaticOffset} result="blueShift" /><feBlend in="green" in2="redShift" mode="screen" result="greenRed" /><feBlend in="greenRed" in2="blueShift" mode="screen" /></filter></defs></svg>}
     <div className="lounge-living-backdrop__canvas absolute inset-0" style={{ backgroundImage: canvas }} />
-    {image && mode !== 'image' && <div className="lounge-living-backdrop__art absolute inset-0"><LoungeArtworkPixels src={image} chromaticOffset={chromaticOffset} positionX={preferences?.backgroundPositionX ?? 50} positionY={preferences?.backgroundPositionY ?? 50} saturation={artSaturation} contrast={artContrast} /></div>}
+    {image && mode !== 'image' && <div className="lounge-living-backdrop__art absolute inset-0">
+      <LoungeArtworkPixels src={image} chromaticOffset={chromaticOffset} positionX={preferences?.backgroundPositionX ?? 50} positionY={preferences?.backgroundPositionY ?? 50} saturation={artSaturation} contrast={artContrast} />
+      {animated && isSpecialScene(sceneTheme) && <SpecialThemeScene theme={sceneTheme} level={loungeLevel}
+        cadence={motion === 'subtle' ? 'balanced' : 'full'} pace={paceMultiplier}
+        gain={(savedPreferences?.atmosphereOpacity ?? 100) / 100} />}
+    </div>}
     {mode === 'image' && image && <div className="lounge-living-backdrop__user-image absolute inset-0">{(mediaKind === 'video'
       ? <video ref={backgroundVideoRef} crossOrigin="anonymous" src={displayImage} muted loop playsInline preload="metadata" autoPlay={movingUserArt} onLoadedMetadata={event => sampleArtwork(event.currentTarget)} onLoadedData={event => sampleArtwork(event.currentTarget)} onError={() => { setFailedBackgroundUrl(image); onBackgroundError?.(); }} className="lounge-art-pixels lounge-living-backdrop__user-video absolute inset-0 h-full w-full" style={{ objectFit: artFit, objectPosition: `${preferences?.backgroundPositionX ?? 50}% ${preferences?.backgroundPositionY ?? 50}%` }} />
       : mediaKind === 'image' ? <LoungeArtworkPixels src={displayImage} chromaticOffset={chromaticOffset} fit={artFit} zoom={backgroundZoom} positionX={preferences?.backgroundPositionX ?? 50} positionY={preferences?.backgroundPositionY ?? 50} saturation={artSaturation} contrast={artContrast} safeFallback onArtworkLoad={sampleArtwork} onError={() => { setFailedBackgroundUrl(image); onBackgroundError?.(); }} />

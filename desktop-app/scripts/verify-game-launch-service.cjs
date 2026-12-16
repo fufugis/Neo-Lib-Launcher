@@ -19,7 +19,11 @@ const { createGameLaunchService } = require('../electron/game/game-launch-servic
     crypto: { randomBytes() { tokenIndex += 1; return { toString: () => `token-${tokenIndex}` }; } },
     spawn(exe, args, options) {
       spawnCalls.push({ exe, args, options });
-      return { on(event, handler) { childHandlers[event] = handler; }, unref() { spawnCalls.at(-1).unref = true; } };
+      if (!exe.includes('Launcher.exe')) queueMicrotask(() => {
+        if (exe.endsWith('Missing.exe')) childHandlers.error(new Error('ENOENT'));
+        else childHandlers.spawn();
+      });
+      return { once(event, handler) { childHandlers[event] = handler; }, on(event, handler) { childHandlers[event] = handler; }, unref() { spawnCalls.at(-1).unref = true; } };
     },
     recordSafety: (event, details) => safetyEvents.push([event, details]),
     readSharedSafety: () => shared,
@@ -90,5 +94,22 @@ const { createGameLaunchService } = require('../electron/game/game-launch-servic
   assert.equal((await service.launch(event, { exePath: 'C:\\Emulators\\RetroArch.exe', gameId: 'emulator-app', trackPlaytime: false, launchToken: armed.token })).ok, true);
   clock += 90000; childHandlers.exit();
   assert.deepEqual(exited.at(-1), { gameId: 'emulator-app', exePath: 'C:\\Emulators\\RetroArch.exe', seconds: 0, trackingDisabled: true });
+  clock += 20000;
+  const beforeFailure = [...service.runningKeys()], activityCount = discord.length;
+  const failed = await service.launch(event, {exePath:'C:/Games/Missing.exe', gameId:'gone', launchToken:service.arm(event).token});
+  assert.equal(failed.ok,false);
+  assert.match(failed.error,/ENOENT/);
+  assert.deepEqual([...service.runningKeys()],beforeFailure);
+  assert.equal(discord.length,activityCount);
+  for (const fail of [false, true]) {
+    clock += 20000;
+    const before = [...service.runningKeys()], exits = exited.length;
+    const opening = service.launch(event, { exePath: 'B:\\World of Warcraft\\World of Warcraft Launcher.exe', gameId:'wow', launcher:'battlenet', launchToken:service.arm(event).token });
+    assert.deepEqual([...service.runningKeys()],before,'Bootstrapper must not suppress the real game process');
+    if(fail) childHandlers.error(new Error('missing'));
+    else childHandlers.spawn();
+    assert.deepEqual(await opening,fail ? {ok:false,error:'Error: missing'} : {ok:true,target:'launcher'});
+    assert.equal(exited.length,exits,'No gameplay or short-launch failure from opening a launcher');
+  }
   console.log('PASS: launch safety, exact spawn arguments, ROM-specific session identity and emulator/manual tracking suppression. Fake child events only; no process launched.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

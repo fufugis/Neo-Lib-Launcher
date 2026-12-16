@@ -1,3 +1,4 @@
+const { createBoundedCache } = require('../bounded-cache.cjs');
 const CACHE_MS = 15 * 60 * 1000;
 
 function createIndependentUpdateAssessmentService({
@@ -8,7 +9,7 @@ function createIndependentUpdateAssessmentService({
     || !pageVersions || typeof pageVersions.selectLatest !== 'function' || typeof pageVersions.compare !== 'function') {
     throw new TypeError('createIndependentUpdateAssessmentService requires page, source and installed-version dependencies.');
   }
-  const cache = new Map();
+  const cache = createBoundedCache({ maxEntries: 512, maxBytes: 2 * 1024 * 1024, ttlMs: CACHE_MS, now });
 
   async function assess(game = {}) {
     const localVersion = game.installedVersion

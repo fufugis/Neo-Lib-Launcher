@@ -1,5 +1,6 @@
 import React from 'react';
 import { normalizeCursorTheme } from '../../lib/cursor-presets.mjs';
+import { useLaunchSequence } from '../LaunchSequence';
 import NeoLounge from '../lounge/NeoLounge';
 import AddonPage from '../addons/AddonPage';
 import { applyStockThemePalette, setCustomThemes } from '../../themes/stock-theme-registry.mjs';
@@ -46,6 +47,12 @@ export default function ModuleWindowApp() {
   }, []);
   React.useEffect(() => window.api?.onModuleCloseRequest?.(() => { void close(); }), [close]);
   const value = context?.lounge;
+  const launchSequence = useLaunchSequence(value?.themeSettings, value?.games, !context?.official?.official);
+  const launch = async (game, token) => {
+    const ok = await request({ type: 'launch', gameId: game.id, token });
+    if (ok) launchSequence.start(game, 'Launching');
+    return ok;
+  };
   useUsageReporting({ ready: Boolean(value && context?.official?.official === true), enabled: value?.themeSettings?.usageReportingEnabled === true && value?.themeSettings?.usageConsentVersion === 2,
     endpoint: import.meta.env.VITE_USAGE_ENDPOINT || '', version: APP_VERSION, setupComplete: value?.themeSettings?.welcomeCompleted === true && !value?.themeSettings?.firstRunPending, blocked: value?.resting === true });
   const idlePowerSaving = useIdlePowerSaver({ nativeApi: window.api, enabled: context?.official?.official === true && value?.themeSettings?.idlePowerSavingEnabled !== false, blocked: !value || value.resting === true });
@@ -64,7 +71,8 @@ export default function ModuleWindowApp() {
   return <main className="h-screen w-screen bg-surface text-ink" data-testid="module-window" data-neolib-idle={idlePowerSaving ? 'true' : undefined}>
     {context.official?.official === true && value ? <>
       <ControllerNavigationBridge enabled={value.controllerEnabled} preferredFingerprint={value.themeSettings?.preferredControllerFingerprint || ''} resting={false} privacyEpoch={value.games.map(game => game.id).join('|')} onBlockedLaunch={() => setError('Use the visible Launch button with mouse or keyboard.')} />
-      <NeoLounge {...value} idlePowerSaving={idlePowerSaving} onExit={close} onPreferencesChange={preferences => { void request({ type: 'preferences', value: preferences }); }} onResumeChange={resume => { void request({ type: 'resume', value: resume }); }} onSavedPresetsChange={presets => { void request({ type: 'presets', value: presets }); }} onLayoutChange={layout => { void request({ type: 'layout', value: layout }); }} onRequestPrivateGames={() => { void request({ type: 'unlock' }); }} onLaunch={(game, token) => request({ type: 'launch', gameId: game.id, token })} />
+      <NeoLounge {...value} idlePowerSaving={idlePowerSaving} onExit={close} onPreferencesChange={preferences => { void request({ type: 'preferences', value: preferences }); }} onResumeChange={resume => { void request({ type: 'resume', value: resume }); }} onSavedPresetsChange={presets => { void request({ type: 'presets', value: presets }); }} onLayoutChange={layout => { void request({ type: 'layout', value: layout }); }} onRequestPrivateGames={() => { void request({ type: 'unlock' }); }} onLaunch={launch} />
+      {launchSequence.scene}
       <span className="pointer-events-none fixed bottom-1 right-2 z-[9900] rounded bg-black/40 px-2 py-1 text-[9px] text-white/75" data-testid="official-module-owner">Official Lounge module · NEO-LIB</span>
       {idlePowerSaving && <span role="status" className="pointer-events-none fixed bottom-3 left-3 z-[9900] rounded bg-black/70 px-3 py-2 text-xs text-white/80">Idle power saver · move or press a button to wake</span>}
     </> : <AddonPage namespace="module" key={context.module.id} addon={context.module} config={context.config} games={context.games} theme={context.theme} onStorageChange={saveStorage} onClose={close} />}

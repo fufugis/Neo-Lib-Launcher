@@ -2,8 +2,9 @@ import React from 'react';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Play, X } from 'lucide-react';
 import { previewMedia, previewStoryParagraphs } from '../preview/preview-information-model.mjs';
 import GameArtwork from '../GameArtwork';
+import LoungeCover from './LoungeCover';
 import { gameArtworkCandidates } from '../../lib/artwork-fallbacks.mjs';
-import { loungeSessionContext } from './lounge-context.mjs';
+import { loungeSessionContext, loungeSourceLabel } from './lounge-context.mjs';
 
 export default function LoungeGamePanel({ game, position = 1, total = 1, updateLedger, onPrevious, onNext, onClose, onLaunch }) {
   const [busy, setBusy] = React.useState(false);
@@ -47,6 +48,7 @@ export default function LoungeGamePanel({ game, position = 1, total = 1, updateL
   const facts = loungeSessionContext(game, updateLedger);
   const story = previewStoryParagraphs(game);
   const heroArt = gameArtworkCandidates(game, 'hero')[0];
+  const coverOnly = ![game.heroArtworkOverride, game.headerImage, game.hero, game.background].some(src => src && src === heroArt);
   const gallery = media.filter(src => src && src !== heroArt).slice(0, 3);
   const detailFacts = [['Played', facts?.playtime], ['Journey', facts?.journey], ['Last played', facts?.lastPlayed], ['Released', game.releaseDate], ['Metacritic', game.metacritic]].filter(([, value]) => value);
   const launch = async () => {
@@ -63,18 +65,21 @@ export default function LoungeGamePanel({ game, position = 1, total = 1, updateL
   return <div role="dialog" aria-modal="true" aria-label={`${game.name || 'Game'} details`} className="lounge-detail-scrim fixed inset-0 z-[9100] flex items-center justify-center bg-black/75 p-3 sm:p-8" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <section data-testid="lounge-game-panel" className="lounge-detail-panel relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-3xl border border-[rgb(var(--accent)/0.55)] bg-[rgb(var(--surface))] shadow-[0_30px_100px_rgb(0_0_0/0.58)]">
       <div className="lounge-detail-hero relative flex h-48 shrink-0 items-end overflow-hidden bg-[rgb(var(--panel))] sm:h-72">
-        <GameArtwork game={game} role="hero" loading="eager" className="absolute inset-0 h-full w-full" />
+        {!coverOnly && <GameArtwork game={game} role="hero" loading="eager" className="absolute inset-0 h-full w-full" />}
         <div className="lounge-detail-hero-shade pointer-events-none absolute inset-0" aria-hidden="true" />
-        <div className="relative z-10 min-w-0 px-5 pb-5 pr-16 sm:px-8 sm:pb-7"><p className="text-xs font-black uppercase tracking-[0.2em] text-[rgb(var(--accent-2))]">In Lounge · {game.launcher || game.source || 'Library game'}</p><h2 className="mt-2 line-clamp-2 text-3xl font-black leading-tight text-white sm:text-5xl">{game.name || 'Untitled game'}</h2></div>
+        {coverOnly && <div className="relative z-10 ml-5 h-[80%] max-w-[30%] shrink-0 self-center overflow-hidden rounded-lg shadow-xl sm:ml-8" style={{ aspectRatio: '2 / 3' }}>
+          <LoungeCover game={game} />
+        </div>}
+        <div className="relative z-10 min-w-0 px-5 pb-5 pr-16 sm:px-8 sm:pb-7"><p className="text-xs font-black uppercase tracking-[0.2em] text-[rgb(var(--accent-2))]">{loungeSourceLabel(game)}</p><h2 className="mt-2 line-clamp-2 text-3xl font-black leading-tight text-white sm:text-5xl">{game.name || 'Untitled game'}</h2></div>
       </div>
       <button ref={closeRef} type="button" data-controller-close onClick={onClose} aria-label="Close game details" className="absolute right-4 top-4 z-20 rounded-xl border border-white/35 bg-black/65 p-2 text-white focus-visible:outline focus-visible:outline-4 focus-visible:outline-[rgb(var(--accent))]"><X size={22} /></button>
       <div ref={bodyRef} className="lounge-detail-body min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8 sm:py-7">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-bold uppercase tracking-[0.16em] text-muted">{position} of {total} in this view</p><div className="flex items-center gap-2" role="group" aria-label="Browse game details"><button type="button" disabled={busy || total < 2} onClick={onPrevious} aria-label="Previous game" className="lounge-detail-step inline-flex min-h-11 items-center gap-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.65)] px-3 text-sm font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))] disabled:opacity-40"><ChevronLeft size={20} /> Previous</button><button type="button" disabled={busy || total < 2} onClick={onNext} aria-label="Next game" className="lounge-detail-step inline-flex min-h-11 items-center gap-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.65)] px-3 text-sm font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))] disabled:opacity-40">Next <ChevronRight size={20} /></button></div></div>
+        <div className="lounge-detail-navigation mb-5 flex flex-wrap items-center justify-between gap-3"><p className="text-xs font-bold uppercase tracking-[0.16em] text-muted">{position} of {total} in this view</p><div className="flex items-center gap-2" role="group" aria-label="Browse game details"><button type="button" disabled={busy || total < 2} onClick={onPrevious} aria-label="Previous game" className="lounge-detail-step inline-flex min-h-11 items-center gap-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.65)] px-3 text-sm font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))] disabled:opacity-40"><ChevronLeft size={20} /> Previous</button><button type="button" disabled={busy || total < 2} onClick={onNext} aria-label="Next game" className="lounge-detail-step inline-flex min-h-11 items-center gap-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.65)] px-3 text-sm font-bold text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))] disabled:opacity-40">Next <ChevronRight size={20} /></button></div></div>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_220px] lg:gap-8"><div className="min-w-0">
           {Array.isArray(game.genres) && game.genres.length > 0 && <p className="text-xs font-bold uppercase tracking-[0.16em] text-[rgb(var(--accent-2))]">{game.genres.map(genre => typeof genre === 'string' ? genre : genre?.name).filter(Boolean).join(' · ')}</p>}
           <h3 className="mt-2 text-sm font-black uppercase tracking-[0.18em] text-muted">About this game</h3>
           <p className="mt-3 line-clamp-5 max-w-3xl text-base leading-relaxed">{story[0] || game.description || 'No game description is available yet.'}</p>
-        </div><aside className="lounge-detail-facts flex flex-wrap content-start gap-2 lg:flex-col" aria-label="Game facts">{detailFacts.map(([label, value]) => <span key={label} className="min-w-[110px] flex-1 rounded-xl border border-[rgb(var(--border)/0.72)] bg-[rgb(var(--panel)/0.62)] px-3 py-2 lg:flex-none"><b className="block text-[10px] uppercase tracking-[0.16em] text-muted">{label}</b><span className="mt-1 block truncate text-sm font-semibold" title={String(value)}>{value}</span></span>)}</aside></div>
+        </div><aside className="lounge-detail-facts flex flex-wrap content-start gap-2 lg:flex-col" aria-label="Game facts">{detailFacts.map(([label, value]) => <span key={label} className="min-w-[110px] flex-1 lg:flex-none"><b className="block text-[10px] uppercase tracking-[0.16em] text-muted">{label}</b><span className="block text-sm font-semibold break-words" title={String(value)}>{value}</span></span>)}</aside></div>
           {gallery.length > 0 && <div className="lounge-detail-media mt-6"><h3 className="mb-3 text-sm font-black uppercase tracking-[0.18em] text-muted">A closer look</h3><div className="lounge-detail-gallery grid grid-cols-1 gap-3 sm:grid-cols-3" role="group" aria-label="Game screenshots">{gallery.map((src, index) => <button key={`${src}-${index}`} type="button" aria-label={`${enlargedScreenshot === src ? 'Return' : 'Enlarge'} screenshot ${index + 1} for ${game.name || 'this game'}`} aria-pressed={enlargedScreenshot === src} data-controller-screenshot="true" onClick={event => { pictureOpener.current = event.currentTarget; setEnlargedScreenshot(src); }} className="lounge-detail-shot aspect-video w-full overflow-hidden rounded-xl border border-white/20 focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--accent))]"><img src={src} alt="" aria-hidden="true" className="h-full w-full object-cover" /></button>)}</div></div>}
         {error && <p role="alert" className="mt-4 rounded-xl border border-rose-300/35 bg-rose-500/10 px-3 py-2 text-sm font-semibold text-rose-200">{error}</p>}
       </div>

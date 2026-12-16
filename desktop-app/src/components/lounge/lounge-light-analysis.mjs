@@ -54,6 +54,7 @@ export function preparedArtworkLighting(url, source, api = window.api) {
     const persisted = await Promise.resolve(api?.loungeBackgroundProfile?.(url, profile)).catch(() => null);
     return { ...profile, persisted: !!persisted };
   })();
+  if (url?.length > 2048 || /^data:/i.test(url)) return task;
   profiles.set(url, task);
   task.catch(() => { if (profiles.get(url) === task) profiles.delete(url); });
   if (profiles.size > 64) profiles.delete(profiles.keys().next().value);

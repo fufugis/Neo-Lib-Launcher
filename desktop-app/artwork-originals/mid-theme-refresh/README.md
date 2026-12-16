@@ -1,6 +1,6 @@
 # Ember and Camo backgrounds
 
-Created with the built-in image generation tool on 2026-10-14. Original PNGs are 1672×941 and preserved without resizing. Full-size quality-92 WebP copies are used by the stock themes; matching 400×1200 portrait crops use quality-88 WebP for the Library sidebar. Previous optimized sidebar artwork is archived alongside these originals; previous full PNG artwork remains in the stock folders.
+Created with the built-in image generation tool on 2026-10-14. Original PNGs are 1672×941 and preserved without resizing. Full-size quality-92 WebP copies are used by the stock themes; matching 400×1200 portrait crops use quality-88 WebP for the Library sidebar. Previous optimized sidebar artwork is archived alongside these originals; the previous full PNGs are available in Git history for [Gaming](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/desktop-app/src/themes/stock/gaming/assets/gaming-atmosphere.png) and [Modern](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/desktop-app/src/themes/stock/modern/assets/modern-atmosphere.png).
 
 Names change, not IDs: Ember retains gaming; Camo retains modern. Saved settings and per-theme FX remain associated with their existing IDs. New pictures use restrained static colour treatment rather than the old grayscale/sepia tint. Old stadium/editorial line illustrations are suppressed for these two themes only; motion/Rest controls remain.
 

@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion, useDragControls } from 'framer-motion';
 import { Bug, GripVertical, Lightbulb, MessageCircle, MousePointer2, X } from 'lucide-react';
-import { cn } from '../../lib/utils';
+import { cn, THEMES } from '../../lib/utils';
 import { renderForegroundPortal } from '../ui/VisualBoundary';
 import { LIBRARY_FONT_OPTIONS } from './library-visual-model.mjs';
 import { LIBRARY_GRAPHICS, libraryGraphicStyle } from './library-graphics.mjs';
@@ -227,7 +227,7 @@ export default function LibraryVisualsPopover({
         testid="pop-cat-glow"
       />
       </fieldset>
-      <div className="rounded-md hairline bg-panel/40 p-2.5" data-testid="visual-performance-controls"><EffectsPopSlider theme={currentTheme} value={effectsLevel} onChange={onChangeEffectsLevel} /><div className="my-2 border-t border-[rgb(var(--border))]/70" /><MotionCadenceSlider value={motionCadence} onChange={onChangeMotionCadence} /><p className="mt-2 rounded-md border border-[rgb(var(--accent)/0.22)] bg-[rgb(var(--accent)/0.06)] px-2 py-1.5 text-[10px] leading-relaxed text-muted"><b className="text-ink">Performance tip:</b> lowering Effects intensity reduces visual layers; lowering Visual motion rate makes the same FX update less often. Lower both if NEO-LIB feels heavy.</p></div>
+      <div className="rounded-md hairline bg-panel/40 p-2.5" data-testid="visual-performance-controls"><EffectsPopSlider theme={currentTheme} value={effectsLevel} onChange={onChangeEffectsLevel} /><div className="my-2 border-t border-[rgb(var(--border))]/70" /><MotionCadenceSlider value={motionCadence} onChange={onChangeMotionCadence} /><p className="mt-2 rounded-md border border-[rgb(var(--accent)/0.22)] bg-[rgb(var(--accent)/0.06)] px-2 py-1.5 text-[10px] leading-relaxed text-muted">Effects intensity sets the layers for this theme. Choose Balanced or Calm for fewer moving details.</p></div>
       <BgTexturePicker textureId={bgTextureId} opacity={bgTextureOpacity} onChange={onChangeBgTextureId} onChangeOpacity={onChangeBgTextureOpacity} />
       <CursorPicker value={cursorTheme} onChange={onChangeCursorTheme} />
       </VisualGroup>
@@ -473,7 +473,7 @@ const EFFECTS_HINT = {
 };
 function EffectsPopSlider({ theme, value, onChange }) {
   const v = Math.max(0, Math.min(4, value | 0));
-  const themeLabel = String(theme || '').replace(/-/g, ' ');
+  const themeLabel = THEMES.find(item => item.id === theme)?.label || 'Custom';
   return (
     <div data-testid="pop-effects-level">
       <div className="mb-1 flex items-center justify-between">
@@ -483,13 +483,13 @@ function EffectsPopSlider({ theme, value, onChange }) {
             {themeLabel} theme
           </span>
         </div>
-        <div className="text-[10.5px] font-bold" style={{ color: 'rgb(var(--accent-2))' }}>
+        <div className="text-[10.5px] font-bold" style={{ color: 'rgb(var(--accent-2-text))' }}>
           {EFFECTS_STAGES[v]}
         </div>
       </div>
       <input
         type="range"
-        data-testid="opt-effects-level"
+        data-testid="opt-effects-level" aria-label={`Effects for ${themeLabel}`} aria-valuetext={EFFECTS_STAGES[v]}
         min={0} max={4} step={1}
         value={v}
         onChange={(e) => onChange && onChange(Number(e.target.value))}

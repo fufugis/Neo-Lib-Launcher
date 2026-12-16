@@ -6,6 +6,8 @@ import vm from 'node:vm';
 import {applyExternalSession} from '../src/state/external-playtime-state.mjs';
 import {applyPlaytimeImport} from '../src/state/playtime-state.mjs';
 import {localPlayDay} from '../src/state/playtime-days.mjs';
+import {statisticsGames} from '../src/lib/emulator-profile-model.mjs';
+import {gameWatchRows} from '../src/state/game-watch-model.mjs';
 const require=createRequire(import.meta.url);
 const {createExternalGameWatchService}=require('../electron/game/external-game-watch-service.cjs');
 const {createExternalSessionJournal}=require('../electron/game/external-session-journal.cjs');
@@ -27,6 +29,31 @@ let library={games:[ow],tools:[{id:'tool',playtime:12}]};
 for(const event of f.events)library=applyExternalSession(library,event);
 assert.equal(library.games[0].playtime,101.2);assert.equal(library.games[0].playtimeDays[localPlayDay(start)],1.2);assert.equal(library.tools[0].playtime,12);
 const saved=JSON.parse(JSON.stringify(library));assert.deepEqual(applyExternalSession(saved,f.events.at(-1)),saved);assert.equal(applyExternalSession(library,f.events.at(-1)),library,'exact duplicate is referentially unchanged');
+const wowGame={id:'wow',name:'World of Warcraft',launcher:'battlenet',exePath:'B:\\World of Warcraft\\World of Warcraft Launcher.exe',playtime:15};
+const wow=fixture([wowGame]);wow.records=['B:\\World of Warcraft\\_forever_\\Wow.exe','B:\\World of Warcraft\\_forever_\\Utils\\WowVoiceProxy.exe'];await wow.init();
+assert.equal(wow.states.at(-1).gameId,'wow');for(let i=0;i<8;i++)await wow.scan();
+assert.equal(wow.events.at(-1).totalSeconds,64);
+wow.records=['B:\\World of Warcraft\\_forever_\\Utils\\WowVoiceProxy.exe'];await wow.scan();
+assert.equal(wow.states.at(-1).active,false);assert.equal(wow.events.at(-1).final,true);
+let wowLibrary={games:[wowGame]};for(const event of wow.events)wowLibrary=applyExternalSession(wowLibrary,event);
+assert.equal(wowLibrary.games[0].playtime,16.2);assert.equal(wowLibrary.games[0].playtimeDays[localPlayDay(start)],1.2);
+assert.deepEqual(applyExternalSession(JSON.parse(JSON.stringify(wowLibrary)),wow.events.at(-1)),wowLibrary,'WoW checkpoints retain idempotent saved totals');wow.service.shutdown();
+// Exercise watch-list validation with a mixed library above the old 1,000 game ceiling.
+assert.deepEqual(statisticsGames([ow],true,[null,{}]),[ow]);
+assert.deepEqual(statisticsGames([ow],true,{}),[ow]);
+const rows=gameWatchRows([null,{id:'bad',exePath:''},{id:'tool',libraryToolId:'t',exePath:'tool.exe'},
+ {id:'folder',installDir:'C:\\Games\\Folder',playtime:Infinity,name:'x'.repeat(600)},wowGame,
+ ...Array.from({length:1200},(_,i)=>({id:'game-'+i,exePath:'C:\\Games\\G'+i+'\\game.exe'}))]);
+assert.equal(rows.length,1202);
+const handlers={};
+require('../electron/ipc/game-ipc.cjs').registerGameIpc({registerIpc:(name,fn)=>handlers[name]=fn,
+ services:new Proxy({},{get:()=>async (_,request)=>({ok:true,watching:request.games.length,ignored:0})})});
+assert.equal((await handlers['game:watchExternal']({},{games:rows})).watching,1202);
+const racing=fixture(); racing.records=['C:\\Games\\Overwatch\\retail\\Overwatch.exe'];
+await Promise.all([racing.service.watch({games:[ow]}),racing.service.watch({games:[{...ow,name:'Edited'}]})]);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(racing.states.at(-1).name,'Edited','metadata writes during enumeration cannot discard the process scan');
+racing.service.shutdown();
 // A failed query is not an exit, and uncertain/sleep time is never billed.
 const uncertain=fixture();uncertain.records=['C:\\Games\\Overwatch\\retail\\Overwatch.exe'];await uncertain.init();await uncertain.scan();uncertain.failure=true;await uncertain.scan();assert.equal(uncertain.states.at(-1).active,true);uncertain.failure=false;await uncertain.scan(600);await uncertain.scan();uncertain.records=[];await uncertain.scan();assert.equal(uncertain.events.at(-1).totalSeconds,24);
 const sleeping=fixture();sleeping.records=['C:\\Games\\Overwatch\\retail\\Overwatch.exe'];await sleeping.init();await sleeping.scan();sleeping.service.suspend();sleeping.advance(3600000);sleeping.service.resume();await new Promise(r=>setImmediate(r));await sleeping.scan();sleeping.service.shutdown();assert.equal(sleeping.events.at(-1).totalSeconds,16);
@@ -35,6 +62,14 @@ const unsafe=fixture([{...ow,installDir:'C:\\Games'}]);unsafe.records=['C:\\Game
 const concurrent=fixture([ow,{...ow,id:'duplicate'},{id:'steam',name:'Steam game',exePath:'D:\\Steam\\My Game\\Game.exe',playtime:50}]);concurrent.records=['C:\\Games\\Overwatch\\retail\\Overwatch.exe','D:\\Steam\\My Game\\Game.exe'];await concurrent.init();assert.deepEqual(concurrent.events.map(e=>e.gameId),['ow','steam']);for(let i=0;i<8;i++)await concurrent.scan();assert.equal(concurrent.events.filter(e=>e.totalSeconds===64).length,2);concurrent.local.add('ow');await concurrent.scan();assert.equal(concurrent.events.some(e=>e.gameId==='duplicate'),false,'native-owned paths cannot leak through alias entries');
 const manual=fixture([{...ow,trackingEnabled:false}]);manual.records=['C:\\Games\\Overwatch\\retail\\Overwatch.exe'];await manual.init();assert.equal(manual.states.at(-1).active,true);assert.equal(manual.events.length,0);
 assert.equal(applyExternalSession({games:[{...ow,trackingMethod:'manual'}]},f.events.at(-1)).games[0].playtime,100);
+const firstPlay={...f.events.at(-1),basePlaytime:0};
+for (const [status,expected] of [['backlog','in-progress'],['mastered','mastered']]) {
+ const applied=applyExternalSession({games:[{id:'ow',journeyStatus:status}]},firstPlay);
+ assert.equal(applied.games[0].journeyStatus,expected);
+}
+for(const excluded of [{romPath:'test.rom'},{libraryToolId:'tool'}]){
+ const old={games:[{id:'ow',...excluded}]};assert.equal(applyExternalSession(old,firstPlay),old);
+}
 // Recovery journal uses fake disk, including backup fallback and monotonic totals.
 const disk=new Map(),fs={readFileSync:n=>{if(!disk.has(n))throw Error('missing');return disk.get(n);},mkdirSync:()=>{},writeFileSync:(n,s)=>disk.set(n,s),existsSync:n=>disk.has(n),copyFileSync:(a,b)=>disk.set(b,disk.get(a)),renameSync:(a,b)=>{disk.set(b,disk.get(a));disk.delete(a);}};
 const journal=()=>createExternalSessionJournal({fs,path,file:()=>'/private/external-playtime.json'});
@@ -53,8 +88,12 @@ vm.runInNewContext(main.slice(main.indexOf('const externalReplayClients ='),main
 const page={sender:{id:1,send:(channel,event)=>replayed.push({channel,event})}},watch=rootServices['game:watchExternal'];
 await watch(page,{games:[],clientId:'page1'});await watch(page,{games:[ow],clientId:'page1'});assert.equal(replayed.length,1);assert.equal(replayed[0].event.replayed,true);assert.equal(watched.at(-1).games[0].playtime,101.2,'new native baseline includes unsaved journal time');
 for(let i=0;i<5;i++)await watch(page,{games:[ow],clientId:'page1'});assert.equal(replayed.length,1);
-await watch(page,{games:[ow],clientId:'reloaded'});assert.equal(replayed.length,2,'fresh renderer receives recovery');
-await watch(page,{games:[{...ow,playtimeResetAt:start+1000000}],clientId:'reset'});await watch(page,{games:[{...ow,trackingEnabled:false}],clientId:'manual'});assert.equal(replayed.length,2);
+context.externalGameWatch.activeState=()=>({active:true,gameId:'ow',name:'Overwatch'});
+await watch(page,{games:[ow],clientId:'reloaded'});
+assert.deepEqual(replayed.slice(1).map(row=>row.channel),['game:externalState','playtime:externalSession']);
+await watch(page,{games:[ow],clientId:'reloaded'});assert.equal(replayed.length,3,'only one replay per page');
+delete context.externalGameWatch.activeState;
+await watch(page,{games:[{...ow,playtimeResetAt:start+1000000}],clientId:'reset'});await watch(page,{games:[{...ow,trackingEnabled:false}],clientId:'manual'});assert.equal(replayed.length,3);
 // Absolute Steam imports must not double-count the same observed minutes.
 const snapshot={gameId:'ow',sessionId:'import',basePlaytime:100,totalSeconds:60,startedAt:start,at:start+60000,final:false};
 let imported=applyExternalSession({games:[ow]},snapshot);imported={...imported,games:applyPlaytimeImport(imported.games,[{id:'ow',playtime:105}])};imported=applyExternalSession(imported,{...snapshot,totalSeconds:120,at:start+120000});assert.equal(imported.games[0].playtime,105);imported=applyExternalSession(imported,{...snapshot,totalSeconds:360,at:start+360000});assert.equal(imported.games[0].playtime,106);assert.equal(applyPlaytimeImport(imported.games,[{id:'ow',playtime:90}])[0].playtime,106);

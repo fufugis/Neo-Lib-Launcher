@@ -8,12 +8,25 @@ function createSpecialistMetadataProviderService({ httpGetText, httpPostJson, cl
     try {
       const html = await httpGetText(url);
       const results = [];
-      const rich = /<a class="title game_link"[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>[\s\S]{0,800}?(?:data-background_image="([^"]+)"|class="lazy_loaded" src="([^"]+)")/g;
-      let match;
-      while ((match = rich.exec(html)) && results.length < 8) results.push({ url: match[1], title: match[2].replace(/<[^>]+>/g, '').trim(), image: match[3] || match[4] || '' });
-      if (results.length === 0) {
-        const simple = /<a class="title game_link"[^>]+href="([^"]+)"[^>]*>([^<]+)<\/a>/g;
-        while ((match = simple.exec(html)) && results.length < 8) results.push({ url: match[1], title: match[2].trim(), image: '' });
+      const attr = (tag, key) => tag.match(new RegExp('(?:^|\\s)' + key + '\\s*=\\s*(["\\x27])([^"\\x27]*)\\1','i'))?.[2]?.replace(/&amp;/g,'&') || '';
+      const thumbnails = new Map(), seen = new Set();
+      for (const link of html.matchAll(/<a\b([^>]{1,2400})>([\s\S]{0,2400}?)<\/a>/gi)) {
+        const classes = attr(link[1],'class').split(/\s+/);
+        if (!classes.includes('game_link')) continue;
+        const url = attr(link[1],'href');
+        if (!/^https:\/\/[a-z0-9-]+\.itch\.io\/[^/?#]/i.test(url)) continue;
+        if (classes.includes('thumb_link')) {
+          const tag = link[2].match(/<img\b[^>]+>/i)?.[0] || '';
+          thumbnails.set(url,attr(tag,'data-lazy_src') || attr(tag,'src'));
+        }
+        if (!classes.includes('title') || seen.has(url)) continue;
+        const title = link[2].replace(/<[^>]+>/g,'').replace(/&amp;/g,'&').replace(/&#039;/g,"'").trim();
+        if (!title) continue;
+        const after = html.slice(link.index+link[0].length,link.index+link[0].length+800).split(/<a\b/i)[0];
+        const image = thumbnails.get(url) || attr(after,'data-background_image') || attr(after.match(/<img\b[^>]+>/i)?.[0] || '','src');
+        results.push({url,title,image});
+        seen.add(url);
+        if (results.length >= 8) break;
       }
       return results;
     } catch { return []; }

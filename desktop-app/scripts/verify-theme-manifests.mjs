@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isSpecialScene, specialScene } from '../src/themes/special-scenes.mjs';
+import { accentInk } from '../src/themes/theme-colour.mjs';
 import { softenDesktopArtwork } from '../src/themes/artwork-presentation.mjs';
 import { fileURLToPath } from 'node:url';
 import { THEMES } from '../src/lib/utils.js';
@@ -17,6 +19,26 @@ function cssTokens(id) {
   assert(block, `Missing CSS fallback for ${id}`);
   return Object.fromEntries([...block[1].matchAll(/--([a-z0-9-]+):\s*(\d+)\s+(\d+)\s+(\d+)/g)].map(([, key, r, g, b]) => [key, [Number(r), Number(g), Number(b)]]));
 }
+for (const { id, tone } of THEMES) {
+  assert.equal(isSpecialScene(id), tone === 'special', id);
+  assert.equal(specialScene(id, 0), null);
+  if (tone !== 'special') {
+    assert.equal(specialScene(id, 4), null);
+    continue;
+  }
+  let previous = [];
+  for (const strength of [1, 2, 3, 4]) {
+    const { ratio, lights, opacity } = specialScene(id, strength);
+    assert.ok(opacity > 0 && opacity <= 1 && lights.length > previous.length && lights.length <= 10);
+    assert.deepEqual(lights.slice(0, previous.length), previous);
+    for (const [x, y, diameter] of lights) {
+      assert.ok(x >= 0 && x <= 800 && y >= 0 && y <= 800 / ratio && diameter > 0);
+    }
+    previous = lights;
+  }
+}
+assert.equal(specialScene('custom:anime', 4), null);
+assert.equal(specialScene('constructor', 4), null);
 const baseTokens = cssTokens('synthwave');
 const arcana = JSON.parse(fs.readFileSync(path.join(stockRoot, 'moonlit-arcana', 'theme.json'), 'utf8'));
 const luminance = rgb => rgb.map(channel => channel / 255).map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4).reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
@@ -40,9 +62,6 @@ const contrast = (a, b) => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math
 for (const id of ['gaming', 'modern']) {
   const theme = JSON.parse(fs.readFileSync(path.join(stockRoot, id, 'theme.json'), 'utf8'));
   assert.equal(theme.tone, 'middle', 'recolour keeps Mid classification and saved theme identity');
-  for (const foreground of ['ink', 'muted', 'accentText', 'accent2Text']) {
-    for (const background of ['surface', 'panel']) assert(contrast(theme.palette[foreground], theme.panels[background]) >= 4.5, `${id} ${foreground} readable on ${background}`);
-  }
   assert(theme.layers.atmosphere.opacity <= 0.32 && theme.layers.sidebar.opacity <= 0.12, 'artwork cannot dominate the new palette');
 }
 assert(cssTokens('gaming').surface[0] > cssTokens('gaming').surface[1] && cssTokens('gaming').surface[1] > cssTokens('gaming').surface[2] && cssTokens('gaming').surface[0] < 110, 'Gaming is dark-mid brown, not an orange canvas');
@@ -87,12 +106,25 @@ for (const folder of folders) {
   const verdict = validateThemeManifest(theme, { assetExists });
   assert.equal(verdict.ok, true, `${folder}: ${verdict.errors.join(' ')}`);
   assert.equal(theme.id, folder);
+  const thumbnail = fs.readFileSync(path.join(stockRoot, '..', 'previews', folder + '.webp'));
+  assert.equal(thumbnail.toString('ascii', 8, 12), 'WEBP', folder + ' gallery thumbnail');
+  assert(thumbnail.length <= 65536, folder + ' gallery thumbnail exceeds 64 KiB');
+  for (const name of ['ink', 'muted', 'accentText', 'accent2Text']) {
+    for (const surface of ['panel', 'surface']) {
+      assert(contrast(theme.palette[name], theme.panels[surface]) >= 4.5, folder + ' ' + name + ' on ' + surface);
+    }
+  }
+  for (const fill of [theme.palette.accent, theme.palette.accent2]) {
+    assert(contrast(fill, accentInk(fill).split(' ').map(Number)) >= 4.5, folder + ' accent button label');
+  }
+  const tokens = cssTokens(folder);
+  for (const token of ['grad-1', 'grad-2']) assert(tokens[token], folder + ' must supply its own ' + token);
   assert.equal(theme.name, THEMES.find(item => item.id === folder).label);
   assert.equal(theme.tone, THEMES.find(item => item.id === folder).tone);
   assert.deepEqual(Object.keys(theme.layers).sort(), [...THEME_LAYER_NAMES].sort());
   assert.equal(theme.layers.atmosphere.type, 'image');
   assert.equal(theme.layers.sidebar.asset, theme.layers.atmosphere.asset);
-  const legacy = { ...baseTokens, ...cssTokens(folder) };
+  const legacy = { ...baseTokens, ...tokens };
   for (const [key, token] of Object.entries({ ink: 'ink', muted: 'muted', accent: 'accent', accent2: 'accent-2', accentSoft: 'accent-soft', hairlineGlow: 'hairline-glow', grad1: 'grad-1', grad2: 'grad-2' })) assert.deepEqual(theme.palette[key], legacy[token], `${folder} palette.${key} must preserve the existing colours.`);
   for (const key of ['surface', 'panel', 'border']) assert.deepEqual(theme.panels[key], legacy[key], `${folder} panels.${key} must preserve the existing colours.`);
   for (const layer of Object.values(theme.layers)) {

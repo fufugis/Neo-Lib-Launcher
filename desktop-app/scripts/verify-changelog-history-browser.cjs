@@ -24,8 +24,14 @@ app.whenReady().then(async()=>{
  assert.equal(await run("document.querySelector('[data-testid=changelog-notes]').textContent.includes('Fixes')"),true);
  assert.equal(await run('window.closedNotes||0'),0,'Selection must not acknowledge startup notes');
  await click('[data-testid="rate-😍"]');assert.equal(await run('window.reaction.version'),'1.8.6');
- await click('[data-testid="changelog-upcoming"]');
- assert.equal(await run("!!document.querySelector('[data-testid=rate-this-update]')"),false);
+ const {UPCOMING_CHANGELOG}=await import('../src/components/changelog/upcoming-changelog.mjs');
+ const {releaseSections}=await import('../src/components/changelog/release-history-model.mjs');
+ const upcoming=releaseSections(UPCOMING_CHANGELOG).length>0;
+ assert.equal(await run("!!document.querySelector('[data-testid=changelog-upcoming]')"),upcoming);
+ if(upcoming){
+  await click('[data-testid="changelog-upcoming"]');
+  assert.equal(await run("!!document.querySelector('[data-testid=rate-this-update]')"),false);
+ }
  await run("document.querySelector('[data-testid=changelog-notes]').scrollTop=500;void 0");
  await click('[data-testid="changelog-select-1.8.10"]');
  assert.equal(await run("document.querySelector('[data-testid=changelog-notes]').scrollTop"),0);
@@ -39,6 +45,12 @@ app.whenReady().then(async()=>{
  assert.deepEqual(await run("[...document.querySelectorAll('[role=tab]')].map(e=>e.textContent.match(/v[0-9.]+/)[0])"),['v1.8.12','v1.8.11','v1.8.10','v1.8.9','v1.8.8']);
  assert.equal(await run("document.querySelector('[role=tab][aria-selected=true]').dataset.testid"),'changelog-select-1.8.12');
  assert.equal(await run("document.querySelector('[data-testid=\"changelog-entry-1.8.12\"]').textContent.includes('Currently playing at a glance')"),true);
+ await run("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));window.setInstalledVersion('1.8.13');void 0");await settle();await click('#opener');
+ assert.deepEqual(await run("[...document.querySelectorAll('[role=tab]')].map(e=>e.textContent.match(/v[0-9.]+/)[0])"),['v1.8.13','v1.8.12','v1.8.11','v1.8.10','v1.8.9']);
+ assert.equal(await run("document.querySelector('[role=tab][aria-selected=true]').dataset.testid"),'changelog-select-1.8.13');
+ const {V1813_CHANGELOG}=await import('../src/components/changelog/v1813-changelog.mjs');
+ assert.deepEqual(await run(`Array.from(document.querySelectorAll('[data-testid="changelog-entry-1.8.13"] li'),el=>el.textContent)`),
+  V1813_CHANGELOG.major.map(item=>item.title+' — '+item.body));
  console.log('PASS: real patch-history chooser, latest five/current default, fix-only notes, separate Upcoming, selected-version reactions, scroll reset, keyboard navigation, close/focus/reopen and responsive bounds.');
  win.destroy();app.quit();
 }).catch(error=>{console.error(error);app.exit(1);});

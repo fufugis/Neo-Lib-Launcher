@@ -188,7 +188,7 @@ function fixture(mode) {
   vm.runInNewContext(main, {
     require(name) {
       if (Object.hasOwn(mockedModules, name)) return mockedModules[name];
-      if (name === './images/lounge-background-protocol.cjs') return nativeRequire(name);
+      if (name === './bounded-cache.cjs' || name === './images/lounge-background-protocol.cjs') return nativeRequire(name);
       if (['./emulation/retro-credential-store.cjs', './emulation/retro-http-client.cjs', './emulation/retro-source-service.cjs'].includes(name)) return nativeRequire(name);
 const knownService = ['./game/game-path-audit-service.cjs', './controller/windows-controller-scan.cjs', './themes/custom-theme-service.cjs', './launchers/scanners.cjs', './storage/app-storage.cjs', './storage/document-store.cjs', './storage/storage-scan-service.cjs', './library/library-backup-service.cjs', './ipc/registry.cjs', './ipc/failure-log.cjs', './diagnostics/diagnostic-recorder.cjs', './system/system-health-service.cjs', './playtime/playtime-history-service.cjs', './images/image-cache-service.cjs', './app/app-os-service.cjs', './app/app-lifecycle-service.cjs', './doctor/launch-doctor-service.cjs', './saves/save-service.cjs', './optimize/junk-service.cjs', './optimize/process-inspection-service.cjs', './game/external-game-watch-service.cjs', './game/external-session-journal.cjs', './game/game-launch-service.cjs', './emulation/rom-scan-service.cjs', './providers/store-provider-service.cjs', './providers/steam-achievement-service.cjs', './providers/steamgriddb-artwork-service.cjs', './providers/public-web-provider-service.cjs', './providers/specialist-metadata-provider-service.cjs', './providers/metadata-candidate-service.cjs', './providers/gemini-provider-service.cjs', './providers/news-normalization-service.cjs', './providers/public-news-provider-service.cjs', './providers/weekly-release-provider-service.cjs', './providers/steam-news-provider-service.cjs', './providers/owned-news-provider-service.cjs', './providers/game-history-http.cjs', './providers/game-history-service.cjs', './providers/game-press-history-service.cjs', './providers/update-history-provider-service.cjs', './providers/deals-provider-service.cjs', './providers/update-scan-coordinator-service.cjs', './providers/update-source-discovery-service.cjs', './providers/installed-version-evidence-service.cjs', './providers/update-page-version-service.cjs', './providers/independent-update-assessment-service.cjs', './widgets/widget-package-service.cjs'].includes(name);
       const domainContract = /^\.\/ipc\/[a-z-]+-ipc\.cjs$/.test(name);
@@ -204,6 +204,16 @@ const knownService = ['./game/game-path-audit-service.cjs', './controller/window
     const result = await nativeHandlers[channel]();
     assert.deepEqual({ result: JSON.parse(JSON.stringify(result)), ioSha256: sha(JSON.stringify(startup.trace)) }, baseline.cases.installed[channel], 'full main integration ' + channel);
   }
+  // Use the actual composed metadata handler with HTTP denied. A renamed
+  // display title must not beat a locally identified product.
+  const exact = await nativeHandlers['metadata:auto']({}, { launcher:'battlenet',launcherProductId:'battlenet:World of Warcraft',
+    lockedAppid:'620',query:'Overwatch',exactOnly:true });
+  assert.equal(exact?.source,'battlenet');
+  assert.equal(exact.name,'World of Warcraft');
+  assert(exact.about.includes('Azeroth'));
+  assert.equal(await nativeHandlers['metadata:auto']({}, {launcher:'battlenet',query:'Unknown game',exactOnly:true}),null);
+  const unavailable = await nativeHandlers['metadata:auto']({}, {query:'My saved game',lockedAppid:'620',exactOnly:true});
+  assert.equal(unavailable?.metadataUnavailable,true,'offline exact lookup cannot swap games');
   const pkg = require('../package.json');
   assert(pkg.build.files.includes('electron/**/*'), 'new native module included in packaged app');
   console.log('PASS: 40 scanner fixture runs plus 10 full-main integration scans match pre-refactor results and I/O traces; unchanged scanner bodies/shared helpers, all 148 IPC registrations and packaging inclusion verified. UI readiness withheld. No real disk scans, registry calls, library writes or game launches.');

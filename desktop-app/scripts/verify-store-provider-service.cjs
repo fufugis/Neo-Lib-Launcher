@@ -39,6 +39,18 @@ const { createStoreProviderService } = require('../electron/providers/store-prov
   assert.deepEqual(await service.searchSteam('Portal'), []);
   assert.equal(await service.getSteamDetails('620'), null);
   assert.deepEqual(await service.searchGog('Game'), []);
+  let lookupCount=0,conflict=false;
+  const imperfect=createStoreProviderService({cleanSearchTerm:String,stripHtml:String,steamGenreEvidence:async()=>{throw Error('no tags')},
+    httpGetJson:async url=>{
+      if(!url.includes('appdetails'))throw Error('no assets');
+      lookupCount++;
+      return {620:{success:true,data:{steam_appid:conflict?410:620,name:'Portal 2',genres:[null,{description:'Puzzle'}],screenshots:[null,{path_full:'shot'}],categories:42,developers:'bad'}}};
+    }});
+  const [one,two]=await Promise.all([imperfect.getSteamDetails('620'),imperfect.getSteamDetails('620')]);
+  assert.equal(lookupCount,1);assert.deepEqual(one,two);assert.equal(one.portraitFallback,true);
+  assert.deepEqual(one.genreTags,['Puzzle']);assert.deepEqual(one.screenshots,['shot']);
+  assert.equal(await imperfect.getSteamDetails('620&cc=jp'),null);assert.equal(lookupCount,1);
+  conflict=true;assert.equal(await imperfect.getSteamDetails('620'),null,'mismatched app identity rejected');
   let assetCalls = 0, assetMode = 'valid';
   const assetsService = createStoreProviderService({
     cleanSearchTerm: String, stripHtml: String, steamGenreEvidence: async () => [],

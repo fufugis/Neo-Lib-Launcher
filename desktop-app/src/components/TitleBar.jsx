@@ -81,7 +81,7 @@ export default function TitleBar({ search, setSearch, playingGame = null, curren
 
       <div className="titlebar-nodrag relative ml-1 flex-1 max-w-md min-w-[150px]">
         <input
-          data-testid="library-search-input"
+          data-testid="library-search-input" data-mascot-interest="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search library…"

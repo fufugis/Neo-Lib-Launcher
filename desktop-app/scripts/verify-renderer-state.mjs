@@ -99,9 +99,24 @@ assert.equal(hydrateSettings({ navigationLayout: 'top' }).navigationLayout, 'sid
 assert.equal(hydrateSettings({}).coverWallShape, 'portrait');
 assert.equal(hydrateSettings({ coverWallShape: 'square' }).coverWallShape, 'square');
 assert.equal(hydrateSettings({ coverWallShape: 'invalid' }).coverWallShape, 'portrait');
+for (const theme of ['anime', 'pro', 'colorful', 'cosmic-citadel', 'moonlit-arcana']) {
+  const prefs = { theme, effectsLevel: 2, specialDecorationOpacity: 50 };
+  assert.equal(visualState(prefs).specialTheme, theme);
+  assert.equal(visualState(prefs).decorationOpacity, .425);
+  assert.equal(visualState(prefs, true).decorationOpacity, 0);
+  assert.equal(visualState({ ...prefs, effectsLevel: 0 }).decorationOpacity, 0);
+  assert.equal(visualState({ ...prefs, specialDecorationOpacity: 0 }).decorationOpacity, 0);
+}
 const visuals = visualState({ theme: 'anime', specialDecorationOpacity: 50, effectsLevel: 2, motionCadence: 'calm' });
 assert.equal(visuals.decorationOpacity, 0.425); assert.equal(visuals.navigationDecorationOpacity, 0.5); assert.equal(visuals.motionCadence, 'calm');
 assert.equal(visualState({ theme: 'anime' }, true).decorationOpacity, 0);
+
+const themedEffects = { theme: 'anime', effectsLevel: 3, effectsLevelByTheme: { anime: 0, gaming: 1.6 } };
+assert.equal(visualState(themedEffects).effectsLevel, 0);
+assert.equal(visualState(themedEffects).navigationDecorationOpacity, 0);
+assert.equal(visualState({ ...themedEffects, theme: 'gaming' }).effectsLevel, 2);
+assert.equal(visualState({ ...themedEffects, theme: 'modern' }).effectsLevel, 3);
+assert.equal(visualState({ theme: 'colorful', effectsLevel: 4 }, true).navigationDecorationOpacity, 0);
 
 const stale = { id: 'safe', metadataFetchedAt: now - 91 * 86400000, coverUrl: 'x', about: 'x', genres: ['x'] };
 const manual = { id: 'manual', manualOverride: true };

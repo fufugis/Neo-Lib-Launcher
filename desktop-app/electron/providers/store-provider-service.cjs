@@ -14,44 +14,63 @@ function createStoreProviderService({ httpGetJson, cleanSearchTerm, stripHtml, s
     const url = `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(term)}&l=en&cc=us`;
     try {
       const data = await httpGetJson(url);
-      return (data.items || []).map(item => ({
+      return (Array.isArray(data?.items) ? data.items : []).filter(item => item && /^\d{1,12}$/.test(String(item.id)) && typeof item.name === 'string' && item.name.trim() && item.name.length <= 500).map(item => ({
         appid: item.id,
         name: item.name,
-        tinyImage: item.tiny_image,
-        price: item.price ? item.price.final : null,
+        tinyImage: typeof item.tiny_image === 'string' ? item.tiny_image.slice(0,4096) : '',
+        price: Number.isFinite(item.price?.final) && item.price.final >= 0 ? item.price.final : null,
       }));
     } catch { return []; }
   }
 
+  const pendingDetails = new Map();
   async function getSteamDetails(appid) {
+    const key = String(appid || '');
+    if (!/^[1-9]\d{0,11}$/.test(key)) return null;
+    if (!pendingDetails.has(key)) {
+      pendingDetails.set(key,loadSteamDetails(appid).finally(() => pendingDetails.delete(key)));
+    }
+    return pendingDetails.get(key);
+  }
+
+  async function loadSteamDetails(appid) {
     const url = `https://store.steampowered.com/api/appdetails?appids=${appid}&l=en&cc=us`;
     try {
-      const data = await httpGetJson(url);
-      const entry = data && data[appid];
-      if (!entry || !entry.success) return null;
-      const details = entry.data;
-      const genreTags = await steamGenreEvidence(appid, details);
+      const [snapshot, assets] = await Promise.allSettled([httpGetJson(url), artwork.getMany([appid])]);
+      const entry = snapshot.value?.[appid];
+      const details = entry?.data;
+      if (!entry?.success || typeof details?.name !== 'string' || !details.name.trim()) return null;
+      if (details.steam_appid != null && String(details.steam_appid) !== String(appid)) return null;
+      const list = value => Array.isArray(value) ? value : [];
+      const strings = value => list(value).filter(item => typeof item === 'string' && item.trim());
+      const genres = strings(list(details.genres).map(item => item?.description));
+      let genreTags = genres;
+      try {
+        const extra = strings(await steamGenreEvidence(appid, details));
+        if (extra.length) genreTags = extra;
+      } catch { /* Supplementary tags must never erase valid store details. */ }
       const capabilities = steamCapabilities(details);
-      const steamArtwork = (await artwork.getMany([appid]))[0];
+      const steamArtwork = assets.value?.[0];
       return {
         appid,
         name: details.name,
         type: details.type,
         shortDescription: details.short_description,
-        aboutTheGame: stripHtml(details.about_the_game || '').slice(0, 1400),
+        aboutTheGame: stripHtml(typeof details.about_the_game === 'string' ? details.about_the_game : '').slice(0, 1400),
         headerImage: details.header_image,
         capsuleImage: details.capsule_imagev5 || details.capsule_image,
         background: details.background_raw || details.background,
-        screenshots: (details.screenshots || []).slice(0, 6).map(item => item.path_full),
-        genres: (details.genres || []).map(item => item.description),
+        screenshots: strings(list(details.screenshots).map(item => item?.path_full)).slice(0,6),
+        genres,
         genreTags,
-        developers: details.developers || [],
-        publishers: details.publishers || [],
+        developers: strings(details.developers),
+        publishers: strings(details.publishers),
         releaseDate: details.release_date ? details.release_date.date : '',
         metacritic: details.metacritic ? details.metacritic.score : null,
         website: details.website || '',
         icon: steamArtwork?.icon || '',
         portraitImage: steamArtwork?.portraitImage || steamPortraitImage(appid),
+        portraitFallback: !steamArtwork?.portraitImage,
         capabilities,
         achievementSummary: steamAchievementSummary(details, capabilities),
       };
@@ -64,18 +83,18 @@ function createStoreProviderService({ httpGetJson, cleanSearchTerm, stripHtml, s
     const url = `https://catalog.gog.com/v1/catalog?limit=10&query=like:${encodeURIComponent(term)}&order=desc:score&productType=in:game,pack`;
     try {
       const data = await httpGetJson(url);
-      return (data.products || []).map(product => ({
+      return (Array.isArray(data?.products) ? data.products : []).filter(p => p && typeof p.title === 'string' && p.title.trim()).map(product => ({
         id: product.id,
         slug: product.slug,
         title: product.title,
-        genres: (product.genres || []).map(genre => genre.name || genre),
+        genres: (Array.isArray(product.genres) ? product.genres : []).map(genre => genre?.name || genre).filter(item => typeof item === 'string'),
         developers: product.developers || [],
         publishers: product.publishers || [],
-        releaseDate: product.releaseDate ? product.releaseDate.slice(0, 10) : '',
+        releaseDate: typeof product.releaseDate === 'string' ? product.releaseDate.slice(0, 10) : '',
         coverHorizontal: product.coverHorizontal,
         coverVertical: product.coverVertical,
-        screenshots: (product.screenshots || []).map(screenshot =>
-          (typeof screenshot === 'string' ? screenshot : screenshot.url || screenshot).replace('{formatter}', 'product_card_v2_logo_710x355').replace('{ext}', 'webp')
+        screenshots: (Array.isArray(product.screenshots) ? product.screenshots : []).map(shot => typeof shot === 'string' ? shot : shot?.url).filter(url => typeof url === 'string').map(url =>
+          url.replace('{formatter}', 'product_card_v2_logo_710x355').replace('{ext}', 'webp')
         ).slice(0, 6),
         url: `https://www.gog.com${product.storeLink || ''}`,
       }));

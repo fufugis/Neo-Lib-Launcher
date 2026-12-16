@@ -1,3 +1,10 @@
+// The selected cover grows from its centre. Make room for its near neighbours
+// (1.2x and 1.1x) without changing the track pitch used by keyboard navigation.
+export function loungeCardShift(distance, selectedGameScale) {
+  const extra = [0, 10, 25, 30][Math.min(3, Math.abs(distance))];
+  return Math.sign(distance) * ((selectedGameScale - 100) / 2 + extra);
+}
+
 export const loungePanelPositions = shelf => ['left', 'center', 'right', ...(['left', 'right'].includes(shelf) ? ['bottom-left', 'bottom-center', 'bottom-right'] : [])];
 export function resolveLoungePanelPositions(shelf, hero, widgets) {
   const allowed = loungePanelPositions(shelf);

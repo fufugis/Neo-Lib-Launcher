@@ -30,7 +30,7 @@ export function normalizeRetroProfiles(profiles) {
 }
 export function isRomGame(game) { return Boolean(game?.romPath) || game?.emulationKind === 'rom' || game?.source === 'emulation'; }
 export function isEmulatorEntry(game, profiles = []) {
-  return !isRomGame(game) && (game?.source === 'emulator-app' || game?.launcher === 'emulator' || profiles.some(profile => profile.emulatorPath && emulatorPathKey(profile.emulatorPath) === emulatorPathKey(game?.exePath)));
+  return !isRomGame(game) && (game?.source === 'emulator-app' || game?.launcher === 'emulator' || Array.isArray(profiles) && profiles.some(profile => profile?.emulatorPath && emulatorPathKey(profile.emulatorPath) === emulatorPathKey(game?.exePath)));
 }
 export function statisticsGames(games = [], excludeRoms = false, profiles = []) {
   return games.filter(game => game && !game.homeLocked && !isEmulatorEntry(game, profiles) && (!excludeRoms || !isRomGame(game)));

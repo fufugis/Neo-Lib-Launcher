@@ -35,6 +35,13 @@ function registerMetadataIpc({ registerIpc, services }) {
   const requireService = (all, channel) => {
     const handler = all[channel];
     if (typeof handler !== 'function') throw new TypeError(`Missing service for ${channel}.`);
+    if (channel === 'metadata:listCandidates') return async function (...args) {
+      const result = await handler.apply(this, args);
+      if (!isPlainObject(result) || !Array.isArray(result.candidates) || result.candidates.length > 100) return result;
+      const candidates = result.candidates.filter(isCandidate);
+      // Keep the response guard's explicit error when the whole list is unusable.
+      return candidates.length ? { ...result, candidates } : result;
+    };
     if (!['metadata:auto','metadata:expandCandidate','gemini:metadata'].includes(channel)) return handler;
     return async function (...args) { return normalizeMetadata(await handler.apply(this, args)); };
   };
@@ -45,7 +52,8 @@ function registerMetadataIpc({ registerIpc, services }) {
       && (payload.skipSources == null || isBoundedArray(payload.skipSources, 20, source => isBoundedString(source, { required: true, max: 50 })))
       && validSecret(payload.geminiKey)
       && isBoundedString(payload.aiModel, { max: 200 })
-      && isIdentifier(payload.lockedAppid, { required: false })
+      && (payload.lockedAppid == null || /^[1-9]\d{0,11}$/.test(String(payload.lockedAppid)))
+      && isBoolean(payload.exactOnly)
       && isBoundedString(payload.launcher, { max: 200 })
       && isIdentifier(payload.launcherProductId, { required: false })
       && isBoolean(payload.force),

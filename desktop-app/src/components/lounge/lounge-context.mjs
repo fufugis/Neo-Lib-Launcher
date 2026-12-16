@@ -7,6 +7,12 @@ function playedDate(value) {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
+export function loungeSourceLabel(game) {
+  const source = game.launcher || game.source;
+  if (source === 'emulation') return 'Emulator';
+  return source === 'manual' ? 'Local game' : source || 'Library game';
+}
+
 export function loungeSessionContext(game, updateLedger = {}) {
   if (!game?.id) return null;
   const minutes = Number(game.playtime);

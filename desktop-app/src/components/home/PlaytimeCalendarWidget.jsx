@@ -1,4 +1,5 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { formatPlaytime } from '../../lib/utils';
 import { statisticsGames } from '../../lib/emulator-profile-model.mjs';
 import { CALENDAR_HEAT, calendarHeat, normalizeCalendarPreferences, playtimeCalendar } from './playtime-calendar-model.mjs';
@@ -7,7 +8,29 @@ import Modal from '../Modal';
 import { useCalendarReminders } from './use-calendar-reminders.mjs';
 import { changeCalendarReminders } from './calendar-reminder-store.mjs';
 
-const MONTHS = Array.from({ length: 12 }, (_, index) => new Date(2024, index, 1).toLocaleDateString(undefined, { month: 'long' }));
+const monthName = new Intl.DateTimeFormat(undefined, {month:'long'});
+const MONTHS = Array.from({ length: 12 }, (_, index) => monthName.format(new Date(2024, index, 1)));
+// Native selects measure every option, even while the menu is closed.
+// On large libraries load the complete list before native input handling.
+const CalendarGameFilter = React.memo(function CalendarGameFilter({ games, excludeRoms, value, onChange }) {
+  const visible = React.useMemo(() => statisticsGames(games, excludeRoms), [games, excludeRoms]);
+  const [expanded, setExpanded] = React.useState(false);
+  const compact = !expanded && visible.length > 100;
+  const options = React.useMemo(() => {
+    const list = compact ? visible.filter(game => String(game.id) === value) : visible;
+    return list.map(game => <option key={game.id} value={String(game.id)}>{game.name}</option>);
+  }, [compact, visible, value]);
+  const populate = () => {
+    if (compact) flushSync(() => setExpanded(true));
+  };
+  return <select aria-label="Calendar game filter" value={value} onChange={event => onChange(event.target.value)}
+    onPointerDown={populate} onFocus={populate} onKeyDown={populate}
+    className="min-w-0 max-w-full rounded-md border border-[rgb(var(--border))] bg-panel p-1.5"
+    style={visible.length > 100 ? {width:'min(100%, 18rem)'} : undefined}>
+    <option value="">All visible games</option>{options}
+  </select>;
+});
+
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 export default React.memo(function PlaytimeCalendarWidget({ games = [], preferences, onPreferencesChange, onSelect, remindersEnabled = false }) {
   const now = new Date();
@@ -18,7 +41,11 @@ export default React.memo(function PlaytimeCalendarWidget({ games = [], preferen
   const [editing,setEditing]=React.useState(null),[reminderError,setReminderError]=React.useState('');
   const reminders=useCalendarReminders(remindersEnabled);
   const selectedReminders=reminders.items.filter(item=>item.day===selected).sort((a,b)=>a.at-b.at);
-  const reminderCounts=React.useMemo(()=>reminders.items.reduce((counts,item)=>({...counts,[item.day]:(counts[item.day]||0)+1}),{}),[reminders.items]);
+  const reminderCounts = React.useMemo(() => {
+    const counts = {};
+    for (const item of reminders.items) counts[item.day] = (counts[item.day] || 0) + 1;
+    return counts;
+  }, [reminders.items]);
   const entry = chart.byDay[selected];
   const selectedVisible = chart.months.some(month => month.cells.some(cell => cell?.key === selected));
   const set = patch => { setSelected(null); setEditing(null); onPreferencesChange?.(normalizeCalendarPreferences({ ...prefs, ...patch }, now, {allowFuture:remindersEnabled})); };
@@ -30,7 +57,6 @@ export default React.memo(function PlaytimeCalendarWidget({ games = [], preferen
   const maxNext = prefs.year === now.getFullYear() + (remindersEnabled ? 5 : 0) && (prefs.view === 'year' || (remindersEnabled ? prefs.month === 11 : prefs.month >= now.getMonth()));
   const minPrevious = prefs.year === 2000 && (prefs.view === 'year' || prefs.month === 0);
   const button = 'rounded-md border border-[rgb(var(--border))] px-2 py-1.5 text-xs hover:bg-[rgb(var(--accent)/0.12)] disabled:opacity-40';
-  const visibleGames = statisticsGames(games, prefs.excludeRoms);
   return <section data-testid="playtime-calendar-widget" className="space-y-3 p-1">
     <div className="flex flex-wrap items-center gap-2">
       {['month', 'year'].map(view => <button key={view} type="button" aria-pressed={prefs.view === view} onClick={() => set({ view })} className={button}>{view === 'month' ? 'Month' : 'Year'}</button>)}
@@ -41,9 +67,7 @@ export default React.memo(function PlaytimeCalendarWidget({ games = [], preferen
       <button type="button" aria-pressed={prefs.excludeRoms} onClick={() => set({ excludeRoms: !prefs.excludeRoms })} className={button}>{prefs.excludeRoms ? '✓ ' : ''}Exclude ROMs from statistics</button>
     </div>
     <label className="flex flex-wrap items-center gap-2 text-xs">Game
-      <select aria-label="Calendar game filter" value={prefs.gameId} onChange={event => set({ gameId: event.target.value })} className="min-w-0 max-w-full rounded-md border border-[rgb(var(--border))] bg-panel p-1.5">
-        <option value="">All visible games</option>{visibleGames.map(game => <option key={game.id} value={String(game.id)}>{game.name}</option>)}
-      </select>
+      <CalendarGameFilter games={games} excludeRoms={prefs.excludeRoms} value={prefs.gameId} onChange={gameId => set({gameId})} />
     </label>
     <p className="text-xs text-muted">{formatPlaytime(chart.total)} · {chart.activeDays} active days{chart.busiestDay ? ` · Busiest: ${chart.busiestDay}` : ''}</p>
     <div className={`grid gap-4 ${prefs.view === 'year' ? 'playtime-calendar-year' : ''}`}>

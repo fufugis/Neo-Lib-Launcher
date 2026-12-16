@@ -1,30 +1,12 @@
-# NEO-LIB v1.8.12 — A clearer Library
+# NEO-LIB v1.8.13 — Sharper covers and smoother browsing
 
-- **Currently playing at a glance:** The active game appears beside Library search with its icon and green text, including games detected from other launchers.
-- **Wizard Library cleanup:** Check missing game files and folders, locate moved games or remove selected Library entries. Offline drives are kept safe; installed game files are never deleted.
-- **Live content while arranging:** Home and Library layout editors show actual content inside each box as it resizes. Toggle simple boxes, and Save or Cancel without activating preview controls.
-- **Proper Steam artwork:** Steam games prefer official square icons and portrait covers, including existing libraries. Custom choices and related-image fallbacks remain available.
-
-## Fixes and polish
-
-- Camo and Ember have lighter surfaces and artwork, with new ice-blue and turquoise accents.
-- The launch mascot cheers beside the Launch button, with size-aware placement and click-through animation.
-- Manual-add search results open a visible, clickable metadata review instead of hiding it behind Add Game.
-- Entire Library reset clears games, Tools and categories after a confirmed save, even if artwork-cache cleanup fails.
-- Edit preview layout stays in the banner’s top-right corner.
-- Tools entries show a compact wrench; the category header keeps its name.
-- Carbon Weave uses finer, consistently sized details instead of stretching with the Library panel.
-
-## Windows installer rebuild
-
-The installer remains **NEO-LIB-Setup.exe**. Existing clients discover this update through the normal GitHub release check. Downloads are deliberate; nothing installs automatically. Windows packages remain unsigned.
-
-## Carried-forward features
-
-Includes the features and stability improvements from [v1.8.11](RELEASE_NOTES_v1.8.11.md).
-
-## Release status
-
-Publication follows Windows packaging, candidate inspection and verification of all four release assets. Automated checks and installed Windows acceptance remain separate; see [Windows acceptance](WINDOWS_ACCEPTANCE_V1.8.12.md).
-
-Stable download: https://github.com/fufugis/Neo-Lib-Launcher/releases/latest/download/NEO-LIB-Setup.exe
+- **Game detection** — Check which games NEO-LIB sees in Settings, including World of Warcraft launched from Battle.net.
+- **Playtime** — Sessions follow games across launcher handoffs and end when only background helpers remain.
+- **Game details** — Refresh from installed Steam and Battle.net games while keeping your edits and protected artwork.
+- **Library** — Find games in collapsed categories and select search results more reliably in Add Game.
+- **Home and previews** — Clearer headings, larger artwork and fewer borders make game details easier to scan.
+- **Settings** — Search for a setting, jump to its section or open the dedicated backup and reset page.
+- **Lounge** — Browse larger covers with a new filter bar and automatic repair for missing, blurry or off-centre art.
+- **Themes** — Preview themes, tune effects for each one and try new animations and cinematic game launches.
+- **Mascots** — FiFi and Fungist greet you, celebrate playtime milestones and step away from controls.
+- **Performance** — Large collections load nearby covers first, and NEO-LIB does less background work while you play.

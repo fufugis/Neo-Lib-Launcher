@@ -31,6 +31,26 @@ assert.equal(artwork.headerImage, undefined, 'protected hero remains untouched')
 assert.equal(artwork.logoImage, image(7));
 assert.equal(artwork.artworkRevisions.length, 1, 'previous artwork remains restorable');
 
+assert.equal(fieldCandidates(null,'all-locked').length,0);
+assert.equal(fieldCandidates({name:'Offline',source:'steam',metadataUnavailable:true},'all-locked').length,0);
+assert.deepEqual(selectedRefreshPatch('icon',fieldCandidates(record,'icon'),{artworkLocks:{icon:true}}),{});
+assert.deepEqual(selectedRefreshPatch('banner',fieldCandidates(record,'banner'),{artworkLocks:{hero:true}}),{background:image(3)});
+const protectedFull=selectedRefreshPatch('all-locked',fieldCandidates({...record,portraitImage:image(8)},'all-locked'),
+  {artworkLocks:{hero:true,cover:true,icon:true}});
+assert(!protectedFull.headerImage && !protectedFull.coverUrl && !protectedFull.portraitImage && !protectedFull.icon);
+assert.equal(protectedFull.background,image(3));
+assert.equal(matchesCoverTitle('猫物語',{name:'犬物語'}),false);
+assert.equal(matchesCoverTitle('猫物語',{name:'猫物語'}),true);
+assert.equal(matchesCoverTitle('Identical',{name:'Identical',source:'steam',id:123},{steamAppId:99}),false);
+const guessed=fieldCandidates({...record,portraitImage:image(9),portraitFallback:true},'all-locked');
+const saved=selectedRefreshPatch('all-locked',guessed,{coverUrl:image(2)});
+assert(!saved.coverUrl && !saved.portraitImage);
+const installed=createRefreshSearch({fetchMetadata:async req=>{
+  assert.equal(req.lockedAppid,'620');assert(!req.steamGridDbKey);
+  return {source:'steam',appid:'620',name:'Portal 2',about:'Store text'};
+},listCandidates:()=>assert.fail('no broad query for the first exact result')},{name:'Renamed',steamAppId:'620'},'all-locked',{steamGridDbKey:'private'});
+const exact=await installed.next();
+assert.equal(exact.candidates[0].name,'Portal 2');assert.equal(exact.more,true);assert.deepEqual(exact.failures,[]);
 const calls = [];
 const api = {
   fetchMetadata: async options => { calls.push(['initial', options]); return record; },

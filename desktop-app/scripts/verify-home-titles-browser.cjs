@@ -23,7 +23,7 @@ app.whenReady().then(async()=>{
  const change=async(label,value)=>{await run(`(()=>{const e=document.querySelector('[aria-label="${label}"]');const p=e.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(p,'value').set.call(e,${JSON.stringify(String(value))});e.dispatchEvent(new Event(e.tagName==='SELECT'?'change':'input',{bubbles:true}));})()`);await settle();};
  const title=id=>run(`(()=>{const e=document.querySelector('[data-home-widget-title="${id}"]');const s=getComputedStyle(e);return {size:s.fontSize,weight:s.fontWeight,color:s.color,uppercase:s.textTransform}})()`);
  const box=()=>run(`(()=>{const e=document.querySelector('[data-testid="home-pane-news"]');return {width:e.offsetWidth,height:e.offsetHeight,left:e.style.left,top:e.style.top}})()`);
- await settle();const original=await box();assert.equal((await title('news')).size,'11px');
+ await settle();const original=await box();assert.equal((await title('news')).size,'16px');
  await click('[data-testid="home-widget-settings-button"]');
  await change('Widget title size',18);await change('Widget title weight',700);await change('Widget title colour','bright');await change('Widget title contrast',70);
  assert.equal((await title('news')).size,'18px');assert.equal((await title('recent')).size,'18px');
@@ -34,7 +34,7 @@ app.whenReady().then(async()=>{
  await click('[aria-label="Widget title uppercase"]');
  assert.equal((await title('news')).size,'26px');assert.equal((await title('recent')).size,'18px');assert.equal((await title('news')).uppercase,'uppercase');
  assert.equal(await run(`document.querySelector('[data-testid="home-title-settings-preview"] span').style.fontSize`),'26px');
- assert.equal(await run(`(()=>{const h=document.querySelector('[data-home-widget-titlebar="news"]');const icon=h.querySelectorAll('svg')[1].getBoundingClientRect();const r=h.getBoundingClientRect();return icon.top>=r.top&&icon.bottom<=r.bottom})()`),true);
+ assert.equal(await run(`(()=>{const h=document.querySelector('[data-home-widget-titlebar="news"]');const icon=h.querySelector('[data-widget-symbol]').getBoundingClientRect();const r=h.getBoundingClientRect();return icon.top>=r.top&&icon.bottom<=r.bottom})()`),true);
  assert.deepEqual(await box(),original,'Title tweaks do not resize or move the widget');
  assert.equal(await run(`document.querySelector('[data-testid="home-pane-news"] .home-widget-content-scale').style.zoom`),'1');
  await change('Widget size target','');await change('Widget title size',16);
@@ -42,7 +42,7 @@ app.whenReady().then(async()=>{
  await run('window.remount();void 0');await settle();assert.equal((await title('news')).size,'26px');
  await click('[data-testid="home-widget-settings-button"]');await change('Widget size target','news');
  await run(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Use shared title style').click();void 0`);await settle();assert.equal((await title('news')).size,'16px');
- await run(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Reset all title styles').click();void 0`);await settle();assert.equal((await title('news')).size,'11px');
+ await run(`[...document.querySelectorAll('button')].find(b=>b.textContent==='Reset all title styles').click();void 0`);await settle();assert.equal((await title('news')).size,'16px');
  assert.deepEqual(await box(),original);
  console.log('PASS: actual Home headings and Edit widgets live preview, shared/per-widget size/weight/colour/contrast/case, icon fit, JSON/hydration/reopen/reset and unchanged widget geometry/content zoom.');
  win.destroy();app.quit();

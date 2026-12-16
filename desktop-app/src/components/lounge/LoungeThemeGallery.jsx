@@ -1,18 +1,14 @@
 import React from 'react';
 import { ArrowRight, ChevronDown, Images, Palette, Sparkles, X } from 'lucide-react';
 import { THEMES } from '../../lib/utils.js';
-import { customThemeList, stockThemeAssetUrl } from '../../themes/stock-theme-registry.mjs';
+import ThemePreview from '../ThemePreview';
+import { customThemeList } from '../../themes/stock-theme-registry.mjs';
 import { applyLoungeBackground, normalizeLoungeBackgrounds, loungeBackgroundMediaKind, applyLoungeDesktopTheme, applyLoungePreset, applyLoungeScene, applyLoungeVisualPreset, LOUNGE_PRESETS, LOUNGE_SCENES, LOUNGE_VISUAL_PRESETS } from './lounge-layout-model.mjs';
 import { normalizeLoungeSavedPresets } from './lounge-saved-presets.mjs';
 import { loungeSceneArt } from './lounge-scene-art.mjs';
 import useDraggablePanel from './use-draggable-panel';
 import LoungeBackgroundImport from './LoungeBackgroundImport';
 
-function customGradient(manifest) {
-  const start = manifest.palette?.grad1?.join(' ') || '20 25 50';
-  const end = manifest.palette?.grad2?.join(' ') || '80 65 120';
-  return `linear-gradient(135deg, rgb(${start}), rgb(${end}))`;
-}
 
 export default function LoungeThemeGallery({ preferences, layout, savedPresets = [], onSavedPresetsChange, onLayoutChange, onChange, onTuneVisuals, onClose }) {
   const closeRef = React.useRef(null);
@@ -22,7 +18,7 @@ export default function LoungeThemeGallery({ preferences, layout, savedPresets =
   const [presetName, setPresetName] = React.useState('');
   const [presetError, setPresetError] = React.useState('');
   const [showDesktopThemes, setShowDesktopThemes] = React.useState(Boolean(preferences.desktopThemeOverride));
-  const installedCustomThemes = customThemeList().map(manifest => ({ id: `custom:${manifest.id}`, label: manifest.name || manifest.label || manifest.id, gradient: customGradient(manifest), tone: 'Your themes' }));
+  const installedCustomThemes = customThemeList().map(manifest => ({ id: `custom:${manifest.id}`, label: manifest.name || manifest.label || manifest.id, tone: 'Your themes' }));
   const desktopThemes = [...THEMES, ...installedCustomThemes];
   const customBackgrounds = normalizeLoungeBackgrounds(preferences.customBackgrounds, preferences.backgroundUrl);
   const activeOverride = preferences.backdropMode !== 'image' && preferences.specialTheme === 'theme' ? preferences.desktopThemeOverride : '';
@@ -83,9 +79,8 @@ export default function LoungeThemeGallery({ preferences, layout, savedPresets =
           {missingOverride && <p role="status" className="mb-4 rounded-xl border border-amber-400/50 bg-amber-400/10 p-3 text-xs">That custom theme is no longer installed. Lounge is temporarily using your current desktop theme; choose another theme or Follow desktop theme.</p>}
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">{desktopThemes.map(item => {
             const active = activeOverride === item.id;
-            const art = stockThemeAssetUrl(item.id, 'atmosphere');
             return <button key={item.id} type="button" aria-pressed={active} aria-label={`Use ${item.label} in Lounge`} onClick={() => onChange(applyLoungeDesktopTheme(preferences, item.id))} className={`lounge-visual-choice group overflow-hidden rounded-xl border text-left focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--accent))] ${active ? 'border-[rgb(var(--accent))] bg-[rgb(var(--accent)/0.2)] shadow-[0_0_20px_rgb(var(--accent)/0.2)]' : 'border-[rgb(var(--border))] bg-[rgb(var(--surface)/0.55)] hover:border-[rgb(var(--accent)/0.65)]'}`}>
-              <span className="relative block h-24 bg-cover bg-center transition-transform duration-300 group-hover:scale-[1.03]" style={{ backgroundImage: art ? `linear-gradient(0deg, rgb(0 0 0 / 0.28), transparent), url(${JSON.stringify(art)})` : item.gradient }}><span className="absolute right-2 top-2 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white">{active ? 'Active' : item.tone === 'Your themes' ? 'Custom' : item.tone}</span></span><span className="block px-3 py-2 text-sm font-black">{item.label}</span>
+              <ThemePreview theme={item} active={active} lounge />
             </button>;
           })}</div>
         </section>}

@@ -57,7 +57,8 @@ assert(blizzard.direction !== snow.direction && blizzard.durationSeconds < snow.
 const bounds = normalizeLoungePreferences({ smokeStrength: 999, smokeSize: 999, smokeSpeed: -1, coldRayStrength: 999, coldRaySpread: -1, coldRaySoftness: 999 });
 assert.deepEqual([bounds.smokeStrength, bounds.smokeSize, bounds.smokeSpeed, bounds.coldRayStrength, bounds.coldRaySpread, bounds.coldRaySoftness], [100, 160, 20, 300, 30, 100]);
 const builder = fs.readFileSync(new URL('../src/components/lounge/LoungeVisualBuilder.jsx', import.meta.url), 'utf8');
-assert(builder.includes('role="checkbox" aria-checked={enabled}') && builder.includes('{enabled && <div data-effect-controls={effect.id}>'));
+assert(builder.includes('role="checkbox" aria-checked={enabled}') && builder.includes('{enabled && <div data-effect-controls={effect.id}')
+  && builder.includes('hidden={Boolean(minimized[effect.id])}'));
 for (const group of ['atmosphere', 'postprocessing', 'effects']) assert(builder.includes(`EffectChecklist group="${group}"`));
 assert(builder.includes('<ParticlePicker'), 'particle section is independent');
 const layer = fs.readFileSync(new URL('../src/components/lounge/LoungeAtmosphereLayer.jsx', import.meta.url), 'utf8');

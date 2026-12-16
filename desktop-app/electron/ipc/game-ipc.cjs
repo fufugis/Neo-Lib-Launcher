@@ -5,7 +5,7 @@ const isErrorResult = result => isPlainObject(result)
   && isBoundedString(result.error, { required: true, max: 2000 });
 
 const isScanResult = result => isPlainObject(result) && (
-  (result.ok === false && result.busy === true)
+  (result.ok === false && (result.busy === true || result.unavailable === true || result.noTargets === true))
   || (result.ok === true
     && isBoolean(result.active, { required: true })
     && isIdentifier(result.gameId, { required: false })
@@ -47,10 +47,10 @@ function registerGameIpc({ registerIpc, services }) {
     requireService(services, "game:watchExternal"),
     payload => isPlainObject(payload)
       && isBoundedString(payload.clientId, { max: 128 })
-      && (payload.games == null || isBoundedArray(payload.games, 1000, game => isPlainObject(game)
+      && (payload.games == null || isBoundedArray(payload.games, 20000, game => isPlainObject(game)
         && isIdentifier(game.id)
         && isBoundedString(game.name, { max: 500 })
-        && isPath(game.exePath)
+        && (isPath(game.exePath) || isPath(game.installDir))
         && isPath(game.installDir, { required: false })
         && isBoolean(game.trackingEnabled)
         && isNumberBetween(game.playtime, 0, Number.MAX_SAFE_INTEGER)

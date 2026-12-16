@@ -1,19 +1,25 @@
-# Planning archive
+# NEO-LIB history
 
-These historical snapshots are preserved for decisions, context and unfinished
-ideas. They are not a current roadmap or evidence that a feature shipped.
-Use the [active queue](../../WORK_QUEUE.md), [progress](../../PROGRESS.md) and
-[current acceptance record](../../WINDOWS_ACCEPTANCE_V1.8.8.md) for live status.
+[Current changes](../../NEWS_CHANGELOG.md) · [Windows checks](../WINDOWS_ACCEPTANCE.md) · [Published releases and downloads](https://github.com/fufugis/Neo-Lib-Launcher/releases)
 
-- [v1.7.1 scope and acceptance notes](planning/V1.7.1_SCOPE.md)
-- [v1.7.2 scope](planning/V1.7.2_SCOPE.md)
-- [Architecture roadmap](planning/ARCHITECTURE_ROADMAP.md)
-- [Controller experience milestones](planning/CONTROLLER_EXPERIENCE_MILESTONES.md)
-- [Library experience milestones](planning/LIBRARY_EXPERIENCE_MILESTONES.md)
-- [Future milestones](planning/FUTURE_MILESTONES.md)
-- [Lounge implementation queue](planning/LOUNGE_WORK_QUEUE.md)
+The links below open the original files in the last repository snapshot before the cleanup. A checklist can include pending tests. Some versions were prepared without a public release.
 
-Moved during the 2026-10-17 documentation cleanup; original body content is retained
-apart from an archive notice, the old active-scope label and repaired relative links.
-Versioned release notes, acceptance history, privacy notices, asset attribution and
-runtime/build documentation have not been removed.
+| Version | Changes | Windows checks |
+| --- | --- | --- |
+| 1.8.12 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.12.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.12.md) |
+| 1.8.11 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.11.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.11.md) |
+| 1.8.10 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.10.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.10.md) |
+| 1.8.9 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.9.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.9.md) |
+| 1.8.8 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.8.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.8.md) |
+| 1.8.7 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.7.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.7.md) |
+| 1.8.6 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.6.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.6.md) |
+| 1.8.5 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.5.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.5.md) |
+| 1.8.4 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.4.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.4.md) |
+| 1.8.3 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.3.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.3.md) |
+| 1.8.2 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.2.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.2.md) |
+| 1.8.1 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.8.1.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.8.1.md) |
+| 1.7.9 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.7.9.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.7.9.md) |
+| 1.7.8 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.7.8.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.7.8.md) |
+| 1.7.7 | [Notes](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_NOTES_v1.7.7.md) | [Record](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/WINDOWS_ACCEPTANCE_V1.7.7.md) |
+
+[Historical plans](https://github.com/fufugis/Neo-Lib-Launcher/tree/64f8cec17f59202a81aea0dc6505282d742714ef/docs/archive/planning) · [Earlier build records](https://github.com/fufugis/Neo-Lib-Launcher/blob/64f8cec17f59202a81aea0dc6505282d742714ef/RELEASE_HARDENING.md) · [Active queue](../../WORK_QUEUE.md)

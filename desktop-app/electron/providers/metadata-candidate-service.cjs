@@ -5,6 +5,14 @@ function createMetadataCandidateService({ cleanSearchTerm, listSources, expandSo
   const listHandlers = Object.freeze({ ...listSources });
   const expandHandlers = Object.freeze({ ...expandSources });
 
+  const bounded = async (task,timeout) => {
+    let timer;
+    try {
+      return await Promise.race([Promise.resolve().then(task),new Promise((_,reject) => {
+        timer=setTimeout(() => reject(new Error('Source timed out')),timeout);
+      })]);
+    } finally { clearTimeout(timer); }
+  };
   async function listCandidates({ source, query, geminiKey, steamGridDbKey, aiModel } = {}) {
     const term = cleanSearchTerm(query || '');
     if (!term) return { candidates: [], error: 'Empty query' };
@@ -14,7 +22,7 @@ function createMetadataCandidateService({ cleanSearchTerm, listSources, expandSo
         && (id !== 'steamgriddb' || String(steamGridDbKey || '').trim()));
       const settled = await Promise.all(sources.map(async ([id, handler]) => {
         try {
-          const results = await handler(term, { geminiKey, steamGridDbKey, aiModel });
+          const results = await bounded(() => handler(term, { geminiKey, steamGridDbKey, aiModel }), 16000);
           return { id, candidates: Array.isArray(results) ? results : [], failed: false };
         } catch {
           return { id, candidates: [], failed: true };
@@ -40,7 +48,7 @@ function createMetadataCandidateService({ cleanSearchTerm, listSources, expandSo
     const handler = listHandlers[String(source || '')];
     if (typeof handler !== 'function') return { candidates: [], error: 'Unknown source' };
     try {
-      const candidates = await handler(term, { geminiKey, steamGridDbKey, aiModel });
+      const candidates = await bounded(() => handler(term, { geminiKey, steamGridDbKey, aiModel }), 24000);
       return { candidates: Array.isArray(candidates) ? candidates : [] };
     } catch (error) {
       return { candidates: [], error: String(error) };
@@ -52,7 +60,7 @@ function createMetadataCandidateService({ cleanSearchTerm, listSources, expandSo
     const handler = expandHandlers[String(candidate.source)];
     if (typeof handler !== 'function') return null;
     try {
-      const expanded = await handler(candidate);
+      const expanded = await bounded(() => handler(candidate), 22000);
       return expanded || candidateMetadataFallback(candidate);
     } catch {
       return candidateMetadataFallback(candidate);
@@ -63,7 +71,7 @@ function createMetadataCandidateService({ cleanSearchTerm, listSources, expandSo
 }
 
 function titleRelevance(query, title) {
-  const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const normalize = value => String(value || '').replace(/[™®©]/g, '').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const needle = normalize(query);
   const haystack = normalize(title);
   if (!needle || !haystack) return 0;

@@ -1,4 +1,5 @@
 import React from 'react';
+import { usePageHidden } from '../../state/use-page-hidden.mjs';
 import Modal from '../Modal';
 import ControllerCenterPrototype from './ControllerCenterPrototype';
 import { createControllerInput } from '../../services/controller-input.mjs';
@@ -6,6 +7,7 @@ import { createControllerInput } from '../../services/controller-input.mjs';
 const EMPTY_INVENTORY = Object.freeze({ controllers: [], selectedIndex: null, selectedFingerprint: '', selectedInput: { pressed: [], axes: [] }, connectedCount: 0, access: 'ready', eventOnlyIndexes: [] });
 
 export default function ControllerCenterModal({ open, onClose, preferredFingerprint = '', navigationEnabled = false, onNavigationEnabledChange, onSelect, onManageWindows, onOpenSteamController, onInventoryChange }) {
+  const pageHidden = usePageHidden();
   const adapter = React.useMemo(() => createControllerInput(), []);
   const [inventory, setInventory] = React.useState(EMPTY_INVENTORY);
   const [refreshedAt, setRefreshedAt] = React.useState(0);
@@ -46,7 +48,7 @@ export default function ControllerCenterModal({ open, onClose, preferredFingerpr
   }, [open, scanWindows]);
 
   React.useEffect(() => {
-    if (!open) return undefined;
+    if (!open || pageHidden) return undefined;
     refresh();
     const unsubscribe = adapter.subscribe(refresh);
     const timer = window.setInterval(refresh, 250);
@@ -54,7 +56,7 @@ export default function ControllerCenterModal({ open, onClose, preferredFingerpr
       unsubscribe();
       window.clearInterval(timer);
     };
-  }, [adapter, open, refresh]);
+  }, [adapter, open, pageHidden, refresh]);
 
   React.useEffect(() => {
     if (open) refresh();

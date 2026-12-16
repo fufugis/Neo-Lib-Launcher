@@ -1,5 +1,6 @@
 import React from 'react';
 import { renderForegroundPortal } from './ui/VisualBoundary';
+import { exactMetadataRequest, metadataIdentity, usableMetadata } from '../lib/metadata-identity.mjs';
 import { launcherEntry, boundedLauncherScan } from '../lib/launcherImport.mjs';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -340,12 +341,15 @@ export default function WizardModal({ open, suspended = false, onClose, onImport
       timeoutMs: 28_000,
       task: async () => {
         if (!window.api?.fetchMetadata) throw Object.assign(new Error('Metadata lookup is available only in the installed NEO-LIB app.'), { code: 'UNAVAILABLE' });
-        const tasks = [window.api.fetchMetadata({ query, skipSources: sources, geminiKey, aiModel })];
+        // Only the initial lookup uses a local product ID. Deliberate re-search
+        // and Skip source must still be able to show alternatives for review.
+        const exact = includeIcon ? exactMetadataRequest({...cand,name:query}) : null;
+        const tasks = [window.api.fetchMetadata(exact || { query, skipSources: sources, geminiKey, aiModel })];
         if (includeIcon) tasks.push(window.api?.extractIcon?.(cand.exe));
         const settled = await Promise.allSettled(tasks);
         const metadata = settled[0];
         if (metadata.status === 'rejected') throw metadata.reason || new Error('Metadata lookup failed.');
-        return { metadata: metadata.value || null, icon: includeIcon && settled[1]?.status === 'fulfilled' ? settled[1].value : undefined };
+        return { metadata: usableMetadata(metadata.value,exact || {}) ? metadata.value : null, icon: includeIcon && settled[1]?.status === 'fulfilled' ? settled[1].value : undefined };
       },
     });
     metadataBoundedOperation.current = operation;
@@ -403,6 +407,7 @@ export default function WizardModal({ open, suspended = false, onClose, onImport
       if (outcome.state.status === OPERATION_STATUS.SUCCEEDED) coverUrl = outcome.value?.cached || coverUrl;
     }
     if (run !== acceptRun.current) return;
+    const identity = metadataIdentity(current || {});
     const entry = {
       name: result?.name || current?.folderName,
       exePath: current?.exe,
@@ -414,7 +419,8 @@ export default function WizardModal({ open, suspended = false, onClose, onImport
       launcherProductId: current?.launcherProductId || '',
       icon: result?.icon || icon,
       source: result?.source,
-      appid: result?.appid,
+      appid: identity.launcher === 'battlenet' ? undefined : identity.lockedAppid || result?.appid,
+      steamAppId: identity.launcher === 'steam' ? identity.lockedAppid : undefined,
       coverUrl: coverUrl || result?.headerImage,
       portraitImage: result?.portraitImage || '',
       headerImage: result?.headerImage,

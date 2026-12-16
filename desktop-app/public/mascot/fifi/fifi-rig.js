@@ -8,7 +8,7 @@
   if (customElements.get('neo-fifi')) return;
 
   class FifiRig extends HTMLElement {
-    static get observedAttributes() { return ['mood', 'motion', 'rest', 'paused', 'fx', 'energy', 'asset-root', 'particles', 'speaking', 'gesture']; }
+    static get observedAttributes() { return ['mood', 'motion', 'rest', 'paused', 'fx', 'energy', 'asset-root', 'particles', 'speaking', 'gesture', 'look-x', 'look-y']; }
     constructor() {
       super();
       this.attachShadow({ mode: 'open' });
@@ -114,6 +114,9 @@
       } else if (!this._running) {
         this._running = true;
         this.scheduleBlink();
+      }
+      if (this._running && (this.hasAttribute('look-x') || this.hasAttribute('look-y'))) {
+        this.lookAt(this.getAttribute('look-x'), this.getAttribute('look-y'));
       }
     }
     scheduleBlink() {

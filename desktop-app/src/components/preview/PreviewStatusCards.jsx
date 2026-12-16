@@ -14,15 +14,15 @@ export function SteamManifestLine({ game }) {
     if (!game || game.source !== 'steam' || !game.appid) return () => { alive = false; };
     if (!(typeof window !== 'undefined' && window.api?.getSteamManifest)) return () => { alive = false; };
     setState('loading');
-    window.api.getSteamManifest(game.appid).then((res) => {
+    const timer = setTimeout(() => window.api.getSteamManifest(game.appid).then((res) => {
       if (!alive) return;
       if (res?.ok && (res.buildid || res.lastUpdated)) {
         setInfo(res); setState('ok');
       } else {
         setState('none');
       }
-    }).catch(() => { if (alive) setState('none'); });
-    return () => { alive = false; };
+    }).catch(() => { if (alive) setState('none'); }), 200);
+    return () => { alive = false; clearTimeout(timer); };
   }, [game?.id, game?.appid, game?.source]);
 
   if (state !== 'ok' || !info) return null;
@@ -112,22 +112,17 @@ export function LatestNewsPill({ game, history }) {
       data-testid="latest-news-pill"
     >
       {/* Border pulse — animated gradient outline draws attention */}
-      <motion.span
+      <span
         aria-hidden
-        className="pointer-events-none absolute inset-0 rounded-xl"
-        animate={{ opacity: [0.35, 0.75, 0.35] }}
-        transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+        className="preview-news-ring pointer-events-none absolute inset-0 rounded-xl"
         style={{
           boxShadow: 'inset 0 0 0 1.5px rgb(var(--accent))',
         }}
       />
       {/* Shimmer sweep — a diagonal light beam that crosses the pill every 5s */}
-      <motion.span
+      <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 w-1/3 -skew-x-12"
-        initial={{ x: '-120%' }}
-        animate={{ x: '380%' }}
-        transition={{ duration: 3.4, repeat: Infinity, repeatDelay: 2, ease: 'easeInOut' }}
+        className="preview-news-sweep pointer-events-none absolute inset-y-0 w-1/3 -skew-x-12"
         style={{
           background:
             'linear-gradient(90deg, transparent 0%, rgb(255,255,255,0.10) 50%, transparent 100%)',
@@ -137,10 +132,8 @@ export function LatestNewsPill({ game, history }) {
         {visual && <div className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[rgb(var(--accent)/0.28)] bg-black/25 shadow-lg"><img src={visual} alt="" className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" onError={(event) => { event.currentTarget.parentElement.style.display = 'none'; }} /></div>}
         {/* Left rail — big pulsing indicator + LIVE label */}
         <div className="flex shrink-0 items-center gap-2.5">
-          <motion.span
-            animate={{ opacity: [0.4, 1, 0.4], scale: [1, 1.35, 1] }}
-            transition={{ duration: 1.3, repeat: Infinity, ease: 'easeInOut' }}
-            className="inline-block h-3 w-3 rounded-full"
+          <span
+            className="preview-news-dot inline-block h-3 w-3 rounded-full"
             style={{
               backgroundColor: 'rgb(var(--accent))',
               boxShadow: '0 0 14px rgb(var(--accent)), 0 0 28px rgb(var(--accent)/0.7)',
@@ -254,11 +247,12 @@ export function UpdateAvailablePill({ game }) {
     setOpenError('');
     if (game?.managedTool) return () => { alive = false; };
     if ((!game?.appid && !(game?.exePath || game?.installedVersion || game?.updateWatchUrl || game?.website)) || !window.api?.scanGameUpdates) return () => { alive = false; };
-    window.api.scanGameUpdates({ games: [{ id: game.id, name: game.name, appid: game.appid, launcher: game.launcher, source: game.source, steamOwned: game.steamOwned, installedVersion: game.installedVersion, updateWatchUrl: game.updateWatchUrl, website: game.website, exePath: game.exePath }] })
+    // Match the news history delay so moving through rows never starts a scan per game.
+    const timer = setTimeout(() => window.api.scanGameUpdates({ games: [{ id: game.id, name: game.name, appid: game.appid, launcher: game.launcher, source: game.source, steamOwned: game.steamOwned, installedVersion: game.installedVersion, updateWatchUrl: game.updateWatchUrl, website: game.website, exePath: game.exePath }] })
       .then((result) => { if (alive) setUpdate(result?.items?.[0] || null); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [game?.id, game?.appid, game?.name, game?.launcher, game?.source, game?.installedVersion, game?.updateWatchUrl, game?.website, game?.exePath]);
+      .catch(() => {}), 200);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [game?.id, game?.appid, game?.name, game?.launcher, game?.source, game?.steamOwned, game?.managedTool, game?.installedVersion, game?.updateWatchUrl, game?.website, game?.exePath]);
   if (!update) return null;
   const { watchPage: isWatchPage, needsVersionCheck, remaining } = updatePresentation(update);
   const tone = needsVersionCheck ? {
@@ -273,17 +267,16 @@ export function UpdateAvailablePill({ game }) {
     if (!result?.ok) setOpenError(result?.error || 'The launcher Downloads page could not be opened.');
   };
   return <>
-    <motion.button
+    <button
       onClick={openUpdateAction}
-      animate={{ opacity: [1, 0.78, 1], boxShadow: [`0 0 12px -4px ${tone.shadow}`, `0 0 28px 0px ${tone.shadow}`, `0 0 12px -4px ${tone.shadow}`] }}
-      transition={{ duration: 2.2, repeat: Infinity }}
-      className={`mb-4 flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left ${tone.border} ${tone.bg}`}
+      style={{ '--update-shadow': tone.shadow }}
+      className={`preview-available-update mb-4 flex w-full items-center gap-3 rounded-xl border px-4 py-3 text-left ${tone.border} ${tone.bg}`}
       data-testid="game-update-available"
     >
       <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${tone.icon}`}><Download size={16} /></span>
       <span className="min-w-0 flex-1"><span className={`block text-[10px] font-black uppercase tracking-[0.22em] ${tone.text}`}>{needsVersionCheck ? 'Possible update · comparison needed' : `New update · ${update.platform}`}</span><span className="mt-0.5 block text-[12px] font-bold text-ink">{needsVersionCheck ? `Latest public version ${update.latestVersion} found` : isWatchPage ? `Version ${remaining} available` : `${remaining} remains in the launcher queue`}</span><span className="mt-0.5 block text-[10.5px] text-muted">{needsVersionCheck ? update.currentVersion && update.currentVersion !== 'Unknown' ? `NEO-LIB found ${update.currentVersion} in the Windows executable, but needs stronger game-owned evidence before comparing it. Open patch history.` : 'NEO-LIB could not read this local build version yet. Open patch history to compare it safely.' : `There is a new update for this game you might want to check out${update.installedVersionEvidence ? ` · local version found in ${update.installedVersionEvidence}` : ''}.`}</span></span>
       <span className={`shrink-0 text-[10px] font-bold ${tone.text}`}>{isWatchPage ? 'Patch history' : 'Open downloads'} ↗</span>
-    </motion.button>
+    </button>
     {openError && <p role="status" className="-mt-2 mb-3 rounded-lg border border-amber-300/30 bg-amber-300/[0.08] px-3 py-2 text-[10px] font-bold text-amber-200">{openError}</p>}
     <UpdateHistoryModal item={historyOpen ? update : null} onClose={() => setHistoryOpen(false)} />
   </>;

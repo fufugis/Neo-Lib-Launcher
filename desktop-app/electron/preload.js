@@ -83,7 +83,7 @@ contextBridge.exposeInMainWorld('api', {
   onExternalPlaytime: (cb) => { const listener = (_e, info) => cb(info); ipcRenderer.on('playtime:externalSession', listener); return () => ipcRenderer.removeListener('playtime:externalSession', listener); },
   watchExternalGames: (payload) => ipcRenderer.invoke('game:watchExternal', { ...payload, clientId: externalWatchClientId }),
   scanExternalGamesNow: () => ipcRenderer.invoke('game:scanExternalNow'),
-  onExternalGameState: (cb) => ipcRenderer.on('game:externalState', (_e, info) => cb(info)),
+  onExternalGameState: (cb) => { const listener = (_e, info) => cb(info); ipcRenderer.on('game:externalState', listener); return () => ipcRenderer.removeListener('game:externalState', listener); },
 
   // scan
   scanDirectory: (root, excludes, options) => ipcRenderer.invoke('scan:directory', root, excludes, options),

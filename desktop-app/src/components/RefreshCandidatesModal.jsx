@@ -85,6 +85,8 @@ export default function RefreshCandidatesModal({ game: rawGame, field, options, 
   };
   const visibleItems = [...items.filter(item => field !== 'cover' || !failedImages.has(item.key)).slice(0, limit), ...(manualCover && selected.includes(manualCover.key) && !failedImages.has(manualCover.key) ? [manualCover] : [])];
   const picked = [...items.filter(item => selected.includes(item.key) && !failedImages.has(item.key)), ...(manualCover && selected.includes(manualCover.key) && !failedImages.has(manualCover.key) ? [manualCover] : [])];
+  const patch = selectedRefreshPatch(field,picked,game);
+  const hasFields = Object.keys(patch).some(key => !['artworkRevisions','artworkSources'].includes(key));
   const reviewLabel = field === 'all-locked' ? 'metadata' : field;
   const currentArtwork = (field === 'cover' ? [game.portraitImage || game.coverUrl || game.capsuleImage] : [game.portraitImage || game.coverUrl, game.headerImage, game.background, game.logoImage || game.logo]).filter(Boolean);
   return <Modal open onClose={onClose} wide title={`Choose ${field === 'cover' ? 'cover art' : reviewLabel} · ${game.name}`} testid="refresh-candidates-modal">
@@ -107,7 +109,7 @@ export default function RefreshCandidatesModal({ game: rawGame, field, options, 
           : failedImages.has(item.key) ? <div className="text-sm">Image unavailable — choose another result.</div> : <img src={item.value} alt={`${item.name} ${field} candidate`} className="w-full h-36 object-contain" onError={() => setFailedImages(old => new Set([...old, item.key]))} />}
         </button>)}
       </div>
-      {(field === 'all-locked' || field === 'artwork') && picked.length > 0 && <details className="hairline rounded p-3 text-sm"><summary>Review every field that will change</summary><div className="max-h-64 overflow-auto space-y-3 mt-3">{Object.entries(selectedRefreshPatch(field, picked, game)).filter(([key]) => !['artworkRevisions', 'artworkSources'].includes(key)).map(([key, value]) => <div key={key}><strong>{key}</strong><div className="whitespace-pre-wrap break-words">{Array.isArray(value) ? value.join('\n') : String(value)}</div></div>)}</div></details>}
+      {(field === 'all-locked' || field === 'artwork') && picked.length > 0 && <details className="hairline rounded p-3 text-sm"><summary>Review every field that will change</summary><div className="max-h-64 overflow-auto space-y-3 mt-3">{Object.entries(patch).filter(([key]) => !['artworkRevisions', 'artworkSources'].includes(key)).map(([key, value]) => <div key={key}><strong>{key}</strong><div className="whitespace-pre-wrap break-words">{Array.isArray(value) ? value.join('\n') : String(value)}</div></div>)}</div></details>}
       {busy && <p role="status">Searching sources… You can cancel without changing anything.</p>}
       {!busy && !visibleItems.length && field === 'cover' && <p>No working artwork was found for this exact title yet. You can show more results or choose a direct image in Google Images.</p>}
       {!busy && !items.length && field !== 'cover' && <p>No usable results found. Keep your current data or try another search.</p>}
@@ -115,7 +117,8 @@ export default function RefreshCandidatesModal({ game: rawGame, field, options, 
       <div className="sticky bottom-0 bg-panel border-t border-[rgb(var(--border))] pt-3 flex gap-3 justify-end">
         <button className="hairline rounded px-3 py-2" onClick={onClose}>{progress ? 'Stop review' : 'Cancel'}</button>
         {onSkip && <button className="hairline rounded px-3 py-2" onClick={onSkip}>Skip game</button>}
-        <button disabled={!picked.length || busy} className="rounded px-4 py-2 bg-[rgb(var(--accent))] text-[rgb(var(--surface))] disabled:opacity-40" onClick={async () => { setBusy(true); try { await onApply(selectedRefreshPatch(field, picked, game)); } catch (e) { setError(e.message || 'Could not save selection'); setBusy(false); } }}>Apply selected{field === 'screenshots' ? ` (${picked.length})` : ''}</button>
+        {picked.length > 0 && !hasFields && <span className="mr-auto self-center text-xs text-muted" role="status">No available changes. Check artwork protection in Edit game.</span>}
+        <button disabled={!hasFields || busy} className="rounded px-4 py-2 bg-[rgb(var(--accent))] text-[rgb(var(--surface))] disabled:opacity-40" onClick={async () => { setBusy(true); try { await onApply(patch); } catch (e) { setError(e.message || 'Could not save selection'); setBusy(false); } }}>Apply selected{field === 'screenshots' ? ` (${picked.length})` : ''}</button>
       </div>
     </div>
   </Modal>;

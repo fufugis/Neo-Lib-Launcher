@@ -1,8 +1,9 @@
 import React from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { Search, FilePlus, Loader2, Check, AlertCircle } from 'lucide-react';
 import Modal from './Modal';
 import AcceptMetadataModal from './AcceptMetadataModal';
+import { cacheReviewedImage } from '../lib/metadata-identity.mjs';
 import { guessNameFromPath } from '../lib/utils';
 
 /**
@@ -13,8 +14,10 @@ import { guessNameFromPath } from '../lib/utils';
  */
 export default function AddGameModal({ open, onClose, onCreate }) {
   const [exePath, setExePath] = React.useState('');
+  const generation = React.useRef(0);
+  const [problem,setProblem] = React.useState('');
   const [query, setQuery] = React.useState('');
-  const [results, setResults] = React.useState([]);
+  const [results, setResults] = React.useState(null);
   const [loading, setLoading] = React.useState(false);
   const [icon, setIcon] = React.useState(null);
   const [review, setReview] = React.useState({ open: false, game: null, proposed: null });
@@ -22,9 +25,11 @@ export default function AddGameModal({ open, onClose, onCreate }) {
   /* eslint-disable react-hooks/set-state-in-effect */
   React.useEffect(() => {
     if (!open) {
+      generation.current++;
+      setProblem('');
       setExePath('');
       setQuery('');
-      setResults([]);
+      setResults(null);
       setIcon(null);
       setReview({ open: false, game: null, proposed: null });
       setLoading(false);
@@ -33,30 +38,52 @@ export default function AddGameModal({ open, onClose, onCreate }) {
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const pick = async () => {
-    const p = await window.api?.pickExe();
-    if (!p) return;
+    const run = ++generation.current;
+    setLoading(false);
+    setProblem('');
+    let p;
+    try { p = await window.api?.pickExe(); } catch { if (run === generation.current) setProblem('Could not open the file picker. Try again.'); }
+    if (!p || run !== generation.current) return;
     setExePath(p);
+    setIcon(null);
+    setResults(null);
     const guessed = guessNameFromPath(p);
     setQuery(guessed);
-    const ico = await window.api?.extractIcon(p);
-    setIcon(ico);
-    if (guessed) await runSearch(guessed);
+    try {
+      const ico = await window.api?.extractIcon(p);
+      if (run !== generation.current) return;
+      setIcon(ico);
+    } catch { /* Icon extraction is optional. */ }
+    if (run === generation.current && guessed) await runSearch(guessed);
   };
 
   const runSearch = async (q) => {
-    setLoading(true);
-    const r = (await window.api?.searchSteam(q)) || [];
-    setResults(r);
-    setLoading(false);
+    if (!q.trim()) return;
+    const run = ++generation.current;
+    setProblem(''); setResults(null); setLoading(true);
+    try {
+      const found = await window.api?.searchSteam(q);
+      if (run === generation.current) setResults(Array.isArray(found) ? found.filter(r => r?.appid && r.name) : []);
+    } catch {
+      if (run === generation.current) setProblem('Steam search is unavailable. Retry or add without metadata.');
+    } finally {
+      if (run === generation.current) setLoading(false);
+    }
   };
 
   const accept = async (match) => {
+    if (loading) return;
+    const run = ++generation.current;
     setLoading(true);
     let details = null;
-    if (match) details = await window.api?.steamDetails(match.appid);
+    try { if (match) details = await window.api?.steamDetails(match.appid); }
+    catch { /* The reviewed search result remains available. */ }
+    if (run !== generation.current) return;
     const proposed = {
       name: details?.name || match?.name || query || 'Untitled',
       appid: match?.appid,
+      metadataFallback: Boolean(match && !details),
+      icon: details?.icon,
       source: match ? 'steam' : 'manual',
       headerImage: details?.headerImage,
       capsuleImage: details?.capsuleImage,
@@ -128,7 +155,8 @@ export default function AddGameModal({ open, onClose, onCreate }) {
               <input
                 data-testid="add-search-input"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => { generation.current++; setLoading(false); setResults(null); setProblem(''); setQuery(e.target.value); }}
+                disabled={!exePath}
                 onKeyDown={(e) => e.key === 'Enter' && runSearch(query)}
                 placeholder="Game title…"
                 className="w-full rounded-full bg-panel/60 hairline pl-9 pr-3 h-9 text-sm focus:outline-none focus:border-accent/60"
@@ -136,6 +164,7 @@ export default function AddGameModal({ open, onClose, onCreate }) {
             </div>
             <button
               data-testid="add-search-btn"
+              disabled={!exePath || !query.trim() || loading}
               onClick={() => runSearch(query)}
               className="inline-flex items-center gap-2 rounded-full bg-accent text-surface px-4 h-9 text-xs font-semibold hover:opacity-90"
             >
@@ -144,10 +173,10 @@ export default function AddGameModal({ open, onClose, onCreate }) {
             </button>
           </div>
 
+          {problem && <p role="alert" className="mt-2 text-xs text-amber-200">{problem}</p>}
           {/* Results */}
           <div className="mt-3 max-h-72 overflow-y-auto rounded-md">
-            <AnimatePresence>
-              {results.map((r, i) => (
+              {results?.map((r, i) => (
                 <motion.button
                   key={r.appid}
                   initial={{ opacity: 0, x: -6 }}
@@ -169,12 +198,11 @@ export default function AddGameModal({ open, onClose, onCreate }) {
                   <span className="opacity-0 group-hover:opacity-100 text-accent text-xs">Use ↵</span>
                 </motion.button>
               ))}
-              {results.length === 0 && !loading && query && (
+              {results?.length === 0 && !problem && !loading && query && (
                 <div className="flex items-center gap-2 p-3 text-xs text-muted">
                   <AlertCircle size={13} /> No matches found. Try a different title or skip.
                 </div>
               )}
-            </AnimatePresence>
           </div>
         </div>
 
@@ -194,12 +222,13 @@ export default function AddGameModal({ open, onClose, onCreate }) {
         open={review.open}
         game={review.game}
         proposed={review.proposed}
-        onClose={() => setReview({ open: false, game: null, proposed: null })}
-        onTryAgain={() => setReview({ open: false, game: null, proposed: null })}
+        onClose={() => { generation.current++; setReview({ open: false, game: null, proposed: null }); }}
+        onTryAgain={query => { setReview({ open:false, game:null, proposed:null }); setQuery(query); void runSearch(query); }}
         onAccept={async (patch) => {
-          let coverUrl = patch.portraitImage || patch.capsuleImage || patch.headerImage || patch.coverUrl || null;
-          if (coverUrl?.startsWith('http')) coverUrl = (await window.api?.cacheImage?.(coverUrl, patch.name)) || coverUrl;
-          const { id: _previewId, ...newGame } = { ...review.game, ...patch, coverUrl, icon };
+          const run = ++generation.current;
+          const coverUrl = await cacheReviewedImage(window.api,patch.portraitImage || patch.capsuleImage || patch.coverUrl || null,patch.name);
+          if (run !== generation.current) return;
+          const { id: _previewId, ...newGame } = { ...review.game, ...patch, coverUrl, icon:icon || patch.icon };
           onCreate(newGame);
           setReview({ open: false, game: null, proposed: null });
         }}

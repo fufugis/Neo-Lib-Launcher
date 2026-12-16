@@ -1,3 +1,4 @@
+import { isSpecialScene } from '../themes/special-scenes.mjs';
 import { DEFAULT_LOUNGE_PREFERENCES, normalizeLoungePreferences } from '../components/lounge/lounge-layout-model.mjs';
 import { DEFAULT_LOUNGE_RESUME, normalizeLoungeResume } from '../components/lounge/lounge-resume-model.mjs';
 import { normalizeLoungeSavedPresets } from '../components/lounge/lounge-saved-presets.mjs';
@@ -52,16 +53,21 @@ export function mergeSettings(settings, patch) {
   return next;
 }
 
+export function themeEffectsLevel(settings, theme) {
+  const level = settings.effectsLevelByTheme?.[theme];
+  const fallback = Number.isFinite(settings.effectsLevel) ? settings.effectsLevel : 2;
+  return Math.max(0, Math.min(4, Math.round(Number.isFinite(level) ? level : fallback)));
+}
+
 export function visualState(settings = {}, resting = false) {
   const theme = settings.theme || 'synthwave';
-  const specialTheme = ['anime', 'colorful', 'pro'].includes(theme) ? theme : '';
-  const stored = settings.effectsLevelByTheme?.[theme];
-  const effectsLevel = Math.max(0, Math.min(4, Number.isFinite(stored) ? stored : (Number.isFinite(settings.effectsLevel) ? settings.effectsLevel : 2)));
+  const specialTheme = isSpecialScene(theme) ? theme : '';
+  const effectsLevel = themeEffectsLevel(settings, theme);
   const decoration = Math.max(0, Math.min(100, Number(settings.specialDecorationOpacity ?? 46))) / 100;
   return {
     theme, specialTheme, effectsLevel,
     decorationOpacity: resting || !specialTheme ? 0 : decoration * [0, 0.65, 0.85, 1, 1][effectsLevel],
-    navigationDecorationOpacity: resting || !specialTheme ? 0 : decoration,
+    navigationDecorationOpacity: resting || !specialTheme || !effectsLevel ? 0 : decoration,
     motionCadence: ['full', 'balanced', 'calm'].includes(settings.motionCadence) ? settings.motionCadence : 'full',
   };
 }

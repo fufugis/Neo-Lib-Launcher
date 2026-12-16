@@ -7,8 +7,8 @@ const appRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(appRoot, '..');
 const read = relative => fs.readFileSync(path.join(appRoot, relative), 'utf8');
 const packageJson = JSON.parse(read('package.json'));
-const releaseNotesName = `RELEASE_NOTES_v${packageJson.version}.md`;
-const acceptanceName = `WINDOWS_ACCEPTANCE_V${packageJson.version}.md`;
+const releaseNotesName = 'NEWS_CHANGELOG.md';
+const acceptanceName = 'docs/WINDOWS_ACCEPTANCE.md';
 const changelogId = packageJson.version.replace(/\./g, '');
 const changelogSymbol = `V${changelogId}_CHANGELOG`;
 const windowsWorkflow = fs.readFileSync(path.join(repoRoot, '.github', 'workflows', 'build-windows.yml'), 'utf8');
@@ -123,9 +123,10 @@ assert(localReleaseBuilder.includes("@('run', 'inspect:release')"), 'local relea
 assert(windowsWorkflow.includes(`body_path: ${releaseNotesName}`), 'GitHub release must use the current version release notes');
 assert(releaseNotes.includes(`NEO-LIB v${packageJson.version}`), 'release notes title must identify the current candidate');
 assert(windowsAcceptance.includes(`NEO-LIB v${packageJson.version}`), 'acceptance record must identify the current candidate');
-for (const heading of ['Windows installer rebuild', 'Carried-forward features', 'Release status']) {
-  assert(releaseNotes.includes(heading), `v${packageJson.version} release notes are missing ${heading}`);
-}
+assert(windowsWorkflow.includes('name: NEO-LIB ${{ github.ref_name }}'), 'the published name must follow the tag');
+assert(releaseNotes.startsWith(`# NEO-LIB v${packageJson.version} — `), 'current release headline must come first');
+assert.equal((releaseNotes.match(/^# /gm) || []).length, 1, 'only the tagged version belongs in the release body');
+assert(read('src/components/SettingsModal.jsx').includes(`currentVersion = '${packageJson.version}'`), 'Settings version must match');
 for (const requiredAcceptanceStep of [
   'native commands have one registration and request/response contracts.',
   'Control Center gear opens on the first click',

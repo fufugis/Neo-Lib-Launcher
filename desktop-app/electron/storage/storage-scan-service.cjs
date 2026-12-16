@@ -1,8 +1,9 @@
+const { createBoundedCache } = require('../bounded-cache.cjs');
 function createStorageScanService({ fsp, path, isInside, folderStats, nowMs = () => Date.now() }) {
   if (!fsp || !path || typeof isInside !== 'function' || typeof folderStats !== 'function') {
     throw new TypeError('createStorageScanService requires filesystem, path and folder helpers.');
   }
-  const cache = new Map();
+  const cache = createBoundedCache({ maxEntries: 1024, maxBytes: 1 * 1024 * 1024, ttlMs: 10 * 60 * 1000, now: nowMs });
   const launcherExecutables = new Set([
     'steam.exe', 'epicgameslauncher.exe', 'eadesktop.exe', 'ubisoftconnect.exe',
     'upc.exe', 'battle.net.exe', 'battle.net launcher.exe', 'riotclientservices.exe',

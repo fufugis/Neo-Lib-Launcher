@@ -8,6 +8,7 @@ import {
 import { cn } from '../lib/utils';
 import { stockThemeAssetUrl, customThemeManifest } from '../themes/stock-theme-registry.mjs';
 import SystemHealthBar from './SystemHealthBar';
+import GameBlocks, { estimateGameRow } from './library/GameBlocks';
 import LibraryIconGrid from './library/LibraryIconGrid';
 import AppControlMenu from './library/AppControlMenu';
 import { libraryFontFamily } from './library/library-visual-model.mjs';
@@ -104,6 +105,9 @@ const BG_TEXTURE_PATTERNS = {
  * - Drag a game to another category to MOVE it; hold Ctrl to COPY
  * - Drag a game within the same category to reorder
  */
+const emptyPins = Object.freeze([]);
+const libraryOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 export default function Sidebar({
   games, categories, gameOrderByCategory, collapsed,
   unlockedCategories, search, selectedId,
@@ -118,7 +122,7 @@ export default function Sidebar({
   libraryFont = 'system', libraryFontWeight = 'regular', libraryFontCursive = false,
   effectsLevel = 2, currentTheme = 'synthwave', motionCadence = 'full', onChangeEffectsLevel, onChangeMotionCadence,
   unseenNewsCount = 0,
-  pinnedIds = [],
+  pinnedIds = emptyPins,
   collectionCategories = [], privateCollectionCategories = [], onBulkFavorite, onBulkJourneyStatus, onBulkAddCategory, onBulkReviewMetadata, onBulkReviewArtwork, onBulkProtect,
   onChangeRowSize, onChangeCatTextSize, onChangeCatGlow, onChangeIconPosition,
   onChangeRowGap, onChangeCatGap, onChangeCatTopGap, onChangeCategoryMarkerMode,
@@ -209,12 +213,31 @@ export default function Sidebar({
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape); };
   }, [categoriesMenuOpen, sortMenuOpen]);
 
-  // Selection, hover and toolbar changes must not rebuild/sort every shelf.
+  // A new scroller already starts at zero. Writing scrollTop here on
+  // first mount forces Chromium to lay out the entire Home dashboard.
+  const lastScrollHost = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const host = treeScrollRef.current;
+    if (host && lastScrollHost.current === host) host.scrollTop = 0;
+    lastScrollHost.current = host;
+  }, [search, launcherFilter, showCategories, libraryIconMode]);
+
+  // Temporary expansion while searching leaves saved shelf state untouched.
+  const query = search.trim().toLowerCase();
+  const [searchShelves, setSearchShelves] = React.useState(null);
+  const shelfState = query ? (searchShelves?.query === query ? searchShelves.closed : {}) : collapsed;
+  const toggleShelf = id => {
+    if (!query) return onToggleCollapsed(id);
+    setSearchShelves({ query, closed: { ...shelfState, [id]: !shelfState[id] } });
+  };
+  React.useEffect(() => { setSearchShelves(null); }, [query]);
+
+  // Selection, hover and toolbar changes must not rebuild or sort every shelf.
   const { sections, flatGames, visibleIconGames, lockedPrivateSections, visiblePinnedGames } = React.useMemo(() => {
   const sortGames = (list) => {
     const stable = [...list].map((game, index) => ({ game, index }));
     const numeric = (value) => Number(value || 0);
-    const compareName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { numeric: true, sensitivity: 'base' });
+    const compareName = (a, b) => libraryOrder.compare(a.name || '', b.name || '');
     stable.sort((a, b) => {
       let result = 0;
       if (librarySortMode === 'alphabetical') result = compareName(a.game, b.game);
@@ -230,14 +253,25 @@ export default function Sidebar({
 
   // Build per-category game lists honoring per-category ordering
   const lockedPrivateIds = new Set(categories.filter((category) => category.private && !unlockedCategories.includes(category.id)).map((category) => category.id));
+  const byCategory = new Map();
+  const matching = [];
+  const term = search.trim().toLowerCase();
+  // Apply privacy before indexing: a game on a locked shelf must also stay
+  // hidden on every public shelf, including the pinned strip.
+  for (const game of games) {
+    const ids = game.categoryIds || [];
+    if (ids.some(id => lockedPrivateIds.has(id))) continue;
+    if (term && !(game.name || '').toLowerCase().includes(term)) continue;
+    matching.push(game);
+    for (const id of ids.length ? ids : ['__uncat__']) {
+      if (!byCategory.has(id)) byCategory.set(id, new Map());
+      byCategory.get(id).set(game.id, game);
+    }
+  }
   const orderedGamesIn = (catId) => {
     const order = gameOrderByCategory?.[catId] || [];
-    const inCat = games.filter((g) => !(g.categoryIds || []).some(id => lockedPrivateIds.has(id)) && (
-      catId === '__uncat__'
-        ? !(g.categoryIds || []).length
-        : (g.categoryIds || []).includes(catId)
-    ));
-    const byId = new Map(inCat.map((g) => [g.id, g]));
+    const byId = byCategory.get(catId);
+    if (!byId) return [];
     const ordered = [];
     for (const id of order) {
       if (byId.has(id)) {
@@ -248,10 +282,7 @@ export default function Sidebar({
     return sortGames([...ordered, ...byId.values()]);
   };
 
-  const searchFilter = (list) => {
-    if (!search.trim()) return list;
-    return list.filter((g) => (g.name || '').toLowerCase().includes(search.toLowerCase().trim()));
-  };
+  const uncategorized = orderedGamesIn('__uncat__');
 
   // Pre-compute sections — pinnedBottom categories go to the end
   const sortedCats = [...categories].sort((a, b) => {
@@ -262,7 +293,7 @@ export default function Sidebar({
   const sections = [
     ...sortedCats.map((c) => {
       const isGhost = c.private && !unlockedCategories.includes(c.id);
-      const list = isGhost ? [] : searchFilter(orderedGamesIn(c.id));
+      const list = isGhost ? [] : orderedGamesIn(c.id);
       // A locked shelf needs one unmistakable lock, not a chain of lock
       // emojis/badges competing with its actual Unlock action. Keep the
       // protected game count private until the player unlocks it.
@@ -272,15 +303,18 @@ export default function Sidebar({
       id: '__uncat__',
       category: { id: '__uncat__', name: isTools ? 'Unsorted' : 'Uncategorized', colorId: 'slate' },
       isGhost: false,
-      games: searchFilter(orderedGamesIn('__uncat__')),
-      count: orderedGamesIn('__uncat__').length,
+      games: uncategorized,
+      count: uncategorized.length,
     },
   ];
-  const flatGames = sortGames(searchFilter(games).filter((game) => !(game.categoryIds || []).some((categoryId) => lockedPrivateIds.has(categoryId)) && !pinnedIdsSet.has(game.id)));
-  const visibleIconGames = sortGames(searchFilter(games).filter((game) => !(game.categoryIds || []).some((categoryId) => lockedPrivateIds.has(categoryId))));
+  const visibleIconGames = sortGames(matching);
+  const flatGames = visibleIconGames.filter(game => !pinnedIdsSet.has(game.id));
   const lockedPrivateSections = sections.filter((section) => section.category.private && section.isGhost);
-  const visiblePinnedGames = games.filter((game) => pinnedIdsSet.has(game.id) && !(game.categoryIds || []).some((categoryId) => lockedPrivateIds.has(categoryId)));
-  return { sections, flatGames, visibleIconGames, lockedPrivateSections, visiblePinnedGames };
+  const visiblePinnedGames = matching.filter(game => pinnedIdsSet.has(game.id));
+  return {
+    sections: term ? sections.filter(section => section.isGhost || section.games.length) : sections,
+    flatGames, visibleIconGames, lockedPrivateSections, visiblePinnedGames,
+  };
   }, [games, categories, gameOrderByCategory, unlockedCategories, search, isTools, librarySortMode, pinnedIdsSet]);
 
   return (
@@ -540,7 +574,7 @@ export default function Sidebar({
         ref={treeScrollRef}
         className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-24"
         data-testid="sidebar-tree"
-        onDragOver={(e) => {
+        onDragOverCapture={(e) => {
           const el = treeScrollRef.current;
           if (!el) return;
           const r = el.getBoundingClientRect();
@@ -560,6 +594,7 @@ export default function Sidebar({
         {libraryIconMode ? (
           <LibraryIconGrid
             games={visibleIconGames}
+            pinnedIds={pinnedIdsSet}
             selectedId={selectedId}
             iconSize={libraryIconSize}
             spacing={libraryIconSpacing}
@@ -571,6 +606,11 @@ export default function Sidebar({
             selectedIds={selectedIdSet}
           />
         ) : <>
+        {showCategories && !visibleIconGames.length && (query || launcherFilter !== 'all') && (
+          <div role="status" data-testid="library-no-results" className="px-3 py-4 text-center text-xs text-muted">
+            No visible games match. {query ? 'Try a different name or clear search.' : 'Try another launcher in Sort.'}
+          </div>
+        )}
         {/* Pinned strip — full-width, sits above all categories in both single & two-row modes */}
         <PinnedStrip
           games={visiblePinnedGames}
@@ -584,9 +624,11 @@ export default function Sidebar({
           <>
             <div className="pb-2" data-testid="sidebar-flat-game-list">
               <p className="px-2.5 pb-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-muted">All visible games · private stays protected</p>
-              {flatGames.map((g, idx) => (
+              <GameBlocks games={flatGames} estimate={n => n * estimateGameRow(size, rowGap, showSubcatStrip, iconPosition)}>
+              {(g, idx, entrance) => (
                 <LibraryGameRow
                   key={g.id}
+                  entrance={entrance}
                   g={g}
                   size={size}
                   iconPosition={iconPosition}
@@ -606,15 +648,16 @@ export default function Sidebar({
                   onMoveBetween={() => {}}
                   categories={categories}
                 />
-              ))}
-              {!flatGames.length && <div className="px-3 py-3 text-[11px] italic text-muted/75">No visible games match this view.</div>}
+              )}
+              </GameBlocks>
+              {!flatGames.length && !visiblePinnedGames.length && <div className="px-3 py-3 text-[11px] italic text-muted/75">No visible games match this view.</div>}
             </div>
             {lockedPrivateSections.map((s, sectionIdx) => (
               <LibrarySection
                 key={s.id}
                 section={s}
                 sectionIdx={sectionIdx}
-                collapsed={!!collapsed[s.id]}
+                collapsed={!!shelfState[s.id]}
                 size={size}
                 iconPosition={iconPosition}
                 catTextSize={catTextSize}
@@ -633,7 +676,7 @@ export default function Sidebar({
                 onContext={(action, payload) => onGameContext(action, payload.game, payload)}
                 onCategoryContext={(category, anchor) => onCategoryContext(category, anchor)}
                 onUnlockCategory={() => onUnlockCategory(s.category)}
-                onToggleCollapsed={() => onToggleCollapsed(s.id)}
+                onToggleCollapsed={() => toggleShelf(s.id)}
                 onMoveGameToCategory={onMoveGameToCategory}
                 onReorderGameInCategory={onReorderGameInCategory}
                 onReorderCategory={onReorderCategory}
@@ -644,9 +687,9 @@ export default function Sidebar({
           </>
         ) : twoRow ? (
           <TwoColumnSections sections={sections} commonProps={{
-            collapsed, size, iconPosition, catTextSize, catGlow, rowGap, catGap, catTopGap, selectedId,
+            collapsed: shelfState, size, iconPosition, catTextSize, catGlow, rowGap, catGap, catTopGap, selectedId,
             showCategoryDot, categoryMarkerMode, showSubcatStrip, pinnedIdsSet,
-            onSelect: handleGameClick, onGameContext, onCategoryContext, onUnlockCategory, onToggleCollapsed,
+            onSelect: handleGameClick, onGameContext, onCategoryContext, onUnlockCategory, onToggleCollapsed: toggleShelf,
             onMoveGameToCategory, onReorderGameInCategory, onReorderCategory,
             unlockedCategories, categories, selectionMode, selectedIds: selectedIdSet,
           }} />
@@ -656,7 +699,7 @@ export default function Sidebar({
               key={s.id}
               section={s}
               sectionIdx={sectionIdx}
-              collapsed={!!collapsed[s.id]}
+              collapsed={!!shelfState[s.id]}
               size={size}
               iconPosition={iconPosition}
               catTextSize={catTextSize}
@@ -675,7 +718,7 @@ export default function Sidebar({
               onContext={(action, payload) => onGameContext(action, payload.game, payload)}
               onCategoryContext={(category, anchor) => onCategoryContext(category, anchor)}
               onUnlockCategory={() => onUnlockCategory(s.category)}
-              onToggleCollapsed={() => onToggleCollapsed(s.id)}
+              onToggleCollapsed={() => toggleShelf(s.id)}
               onMoveGameToCategory={onMoveGameToCategory}
               onReorderGameInCategory={onReorderGameInCategory}
               onReorderCategory={onReorderCategory}
@@ -685,9 +728,9 @@ export default function Sidebar({
           ))
         )}
         </>}
-        {games.length === 0 && (
+        {games.length === 0 && showCategories && !libraryIconMode && !query && launcherFilter === 'all' && (
           <div className="mt-8 px-4 text-center text-xs text-muted">
-            No games yet. Add one or run the Wizard.
+            Choose Add games to start your Library.
           </div>
         )}
       </div>
@@ -705,11 +748,13 @@ const RAIL_GROUP_TONES = Object.freeze({
   exit: '238 145 159',
 });
 
-export function SideNavigationRail({ mode, libraryViewMode, onOpenHome, onOpenLibrary, onOpenWall, onOpenTools, onOpenWizard, manualResting, onToggleManualRest, onOpenThemes, onOpenMascot, onOpenVisuals, onOpenControllers, onOpenSettings, onOpenChangelog, onEnterLounge, onCheckForUpdates, onOpenFeedback, onQuit, minimalisticEnabled, onToggleMinimalistic, addonsEnabled = false, addons = [], activeAddonId, onOpenAddon, onManageAddons, onOpenModules, sidebarTweaks, onSidebarTweaksChange }) {
+export function SideNavigationRail({ mode, libraryViewMode, onOpenHome, onOpenLibrary, onOpenWall, onOpenTools, onOpenWizard, manualResting, onToggleManualRest, onOpenThemes, onOpenMascot, onOpenVisuals, onOpenControllers, onOpenSettings, onOpenChangelog, onEnterLounge, onCheckForUpdates, onOpenFeedback, onQuit, minimalisticEnabled, onToggleMinimalistic, addonsEnabled = false, addons = [], activeAddonId, onOpenAddon, onManageAddons, onOpenModules, sidebarTweaks, onSidebarTweaksChange, tweaksOpen: controlledTweaks, setTweaksOpen: setControlledTweaks }) {
   const [expandedState, setExpanded] = React.useState(false);
   const preferences = normalizeSidebarTweaks(sidebarTweaks);
   const geometry = sidebarButtonGeometry(preferences);
-  const [tweaksOpen, setTweaksOpen] = React.useState(false);
+  const [localTweaks, setLocalTweaks] = React.useState(false);
+  const tweaksOpen = controlledTweaks ?? localTweaks;
+  const setTweaksOpen = setControlledTweaks ?? setLocalTweaks;
   const expanded = sidebarIsExpanded(preferences, expandedState, tweaksOpen);
   const [openMenu, setOpenMenu] = React.useState(null);
   const labels = useSidebarHoverLabel(preferences.mode === 'icons' && !openMenu && !tweaksOpen);

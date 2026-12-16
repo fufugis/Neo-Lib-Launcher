@@ -16,12 +16,17 @@ function createModulePackages({ fsp, path, modulesDir, now }) {
 
 function createModuleWindowService({ packages, getCoreWindow, createWindow, armCoreLaunch, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const windows = new Map(); const pending = new Map();
-  let snapshot = null; let serial = 0; let shuttingDown = false;
+  let snapshot = null; let serial = 0; let generation = 0; let shuttingDown = false;
   const core = () => { const window = getCoreWindow(); return window && !window.isDestroyed?.() ? window.webContents : null; };
   const isTop = event => event?.sender && event.senderFrame === event.sender.mainFrame;
   const isCore = event => isTop(event) && event.sender === core();
   const recordFor = event => isTop(event) ? [...windows.values()].find(record => record.window.webContents === event.sender) : null;
-  const sendCore = (channel, payload) => { const target = core(); if (target && !target.isDestroyed?.()) target.send(channel, payload); };
+  function send(target, channel, payload) {
+    if (!target || target.isDestroyed?.()) return false;
+    try { target.send(channel, payload); return true; }
+    catch { return false; } // Target can disappear between the check and send.
+  }
+  const sendCore = (channel, payload) => send(core(), channel, payload);
   const announce = () => { sendCore('modules:windows', { count: windows.size }); sendCore('window:loungeFullscreen', windows.has(LOUNGE_ID)); };
   const configFor = id => snapshot?.custom?.config?.[id];
   function contextFor(record) {
@@ -34,7 +39,7 @@ function createModuleWindowService({ packages, getCoreWindow, createWindow, armC
   function discard(record) {
     if (windows.get(record.id) !== record) return;
     windows.delete(record.id);
-    if (record.closeTimer) clearTimer(record.closeTimer);
+    if (record.closeTimer != null) clearTimer(record.closeTimer);
     for (const [id, job] of pending) if (job.record === record) { clearTimer(job.timer); job.resolve(error('Module window closed.')); pending.delete(id); }
     announce();
     if (record.id === LOUNGE_ID && !shuttingDown && core()) getCoreWindow().show();
@@ -45,7 +50,9 @@ function createModuleWindowService({ packages, getCoreWindow, createWindow, armC
     if (windows.size >= 4) return error('Close a module window before opening another.');
     let packageInfo = null;
     if (id !== LOUNGE_ID) {
+      const openingGeneration = generation;
       packageInfo = (await packages.list()).widgets.find(item => item.id === id && item.compatible);
+      if (generation !== openingGeneration) return error('Module window is no longer available.');
       const config = configFor(id);
       if (!packageInfo || snapshot?.custom?.enabled !== true || !config?.enabled || config.version !== packageInfo.version) return error('Enable and review this module first.');
       if (windows.has(id)) { windows.get(id).window.focus(); return { ok: true }; }
@@ -60,11 +67,12 @@ function createModuleWindowService({ packages, getCoreWindow, createWindow, armC
       window.on('close', event => {
         if (id !== LOUNGE_ID || record.closing || shuttingDown) return;
         event.preventDefault();
-        if (record.closeTimer) return;
+        if (record.closeTimer != null) return;
         // Let the renderer flush its debounced settings/resume before destruction.
         // A stalled renderer still cannot prevent the user closing the window.
-        record.closeTimer = setTimer(() => { record.closing = true; if (!window.isDestroyed()) window.close(); }, 2000);
-        window.webContents.send('modules:prepareClose');
+        const forceClose = () => { if (!window.isDestroyed()) window.destroy(); };
+        record.closeTimer = setTimer(forceClose, 2000);
+        if (!send(window.webContents, 'modules:prepareClose')) forceClose();
       });
       window.webContents.on('render-process-gone', () => window.destroy());
       window.webContents.on('did-fail-load', (_event, _code, _description, _url, mainFrame) => { if (mainFrame) window.destroy(); });
@@ -81,12 +89,17 @@ function createModuleWindowService({ packages, getCoreWindow, createWindow, armC
       if (!context.ok) record.window.close();
       else if (record.id === LOUNGE_ID && record.lastSent) {
         const changed = {};
-        for (const [key, item] of Object.entries(context.lounge)) if (JSON.stringify(record.lastSent[key]) !== JSON.stringify(item)) changed[key] = item;
+        // The core publishes deltas. A preferences change must not re-encode
+        // the unchanged library just to discover that it is identical.
+        for (const [key, item] of Object.entries(value.lounge)) {
+          const prior = record.lastSent[key];
+          if (!Object.is(prior, item) && JSON.stringify(prior) !== JSON.stringify(item)) changed[key] = item;
+        }
         record.lastSent = context.lounge;
-        if (Object.keys(changed).length) record.window.webContents.send('modules:context', { ok: true, patch: true, official: OFFICIAL_LOUNGE, lounge: changed });
+        if (Object.keys(changed).length && !send(record.window.webContents, 'modules:context', { ok: true, patch: true, official: OFFICIAL_LOUNGE, lounge: changed })) record.window.destroy();
       } else {
         record.lastSent = context.lounge;
-        record.window.webContents.send('modules:context', context);
+        if (!send(record.window.webContents, 'modules:context', context)) record.window.destroy();
       }
     }
     return { ok: true };
@@ -103,7 +116,11 @@ function createModuleWindowService({ packages, getCoreWindow, createWindow, armC
       const timeout = ['updates', 'storageScan'].includes(action.type) ? 60000 : 10000;
       const timer = setTimer(() => { pending.delete(id); resolve(error('Core request timed out.')); }, timeout);
       pending.set(id, { resolve, timer, record });
-      sendCore('modules:request', { requestId: id, moduleId: record.id, action });
+      if (!sendCore('modules:request', { requestId: id, moduleId: record.id, action })) {
+        clearTimer(timer);
+        pending.delete(id);
+        resolve(error('Library is unavailable.'));
+      }
     });
   }
   const complete = (event, value) => {
@@ -113,7 +130,15 @@ function createModuleWindowService({ packages, getCoreWindow, createWindow, armC
   };
   const close = event => { const record = recordFor(event); if (!record) return error('Unknown module window.'); record.closing = true; record.window.close(); return { ok: true }; };
   const closeLounge = () => { windows.get(LOUNGE_ID)?.window.close(); return true; };
-  const closeAll = () => { shuttingDown = true; for (const record of windows.values()) record.window.destroy(); snapshot = null; };
+  function closeAll() {
+    shuttingDown = true;
+    generation++;
+    snapshot = null;
+    for (const record of [...windows.values()]) {
+      discard(record);
+      if (!record.window.isDestroyed()) record.window.destroy();
+    }
+  }
   const read = event => { const record = recordFor(event); return record ? contextFor(record) : error('Unknown module window.'); };
   const runtime = async (event, id) => { const record = recordFor(event); return record && record.id !== LOUNGE_ID && id === record.id && contextFor(record).ok ? packages.runtime(id) : error('Module runtime denied.'); };
   const arm = event => recordFor(event)?.id === LOUNGE_ID ? armCoreLaunch({ sender: core() }) : error('Launch capability denied.');
@@ -122,7 +147,7 @@ function createModuleWindowService({ packages, getCoreWindow, createWindow, armC
     if (isCore(event)) return true;
     const record = recordFor(event); if (!record) return false;
     const common = ['modules:snapshot', 'modules:request', 'modules:close', 'modules:runtime'];
-    const official = ['modules:armLaunch', 'dialog:importLoungeBackground', 'dialog:loungeBackgroundProfile', 'dialog:importLoungeAudio', 'news:fetchAll', 'releases:weekly', 'app:openExternal', 'widgets:list', 'widgets:runtime'];
+    const official = ['modules:armLaunch', 'steam:artwork', 'dialog:importLoungeBackground', 'dialog:loungeBackgroundProfile', 'dialog:importLoungeAudio', 'news:fetchAll', 'releases:weekly', 'app:openExternal', 'widgets:list', 'widgets:runtime'];
     return common.includes(channel) || (record.id === LOUNGE_ID && official.includes(channel));
   }
   return { open, publish, request, complete, close, closeLounge, closeAll, read, runtime, arm, authorize, isCore };

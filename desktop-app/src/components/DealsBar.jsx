@@ -1,3 +1,4 @@
+import { usePageHidden } from '../state/use-page-hidden.mjs';
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Tag, ExternalLink, Grid3x3, Flame } from 'lucide-react';
@@ -49,6 +50,7 @@ function PlatformBadge({ platform, size = 'md' }) {
  * It stays present as a small, clearly labelled sponsored rail.
  */
 export default function DealsBar({ settings = {}, resting = false, launcherClientPaths = {}, onUpdateLauncherClientPaths }) {
+  const pageHidden = usePageHidden();
   const [items, setItems] = React.useState([]);
   const [idx, setIdx] = React.useState(0);
   const [allOpen, setAllOpen] = React.useState(false);
@@ -65,10 +67,10 @@ export default function DealsBar({ settings = {}, resting = false, launcherClien
 
   // Rotate every 8s
   React.useEffect(() => {
-    if (resting || items.length < 2) return undefined;
+    if (resting || pageHidden || items.length < 2) return undefined;
     const t = setInterval(() => setIdx((i) => (i + 1) % items.length), 8000);
     return () => clearInterval(t);
-  }, [items.length, resting]);
+  }, [items.length, resting, pageHidden]);
 
   // Keep the rail in the layout even while the optional deal sources are
   // offline. It owns the fixed Launchers control and should never jump away.
@@ -163,8 +165,7 @@ export default function DealsBar({ settings = {}, resting = false, launcherClien
         title={`View all ${items.length} deals`}
         whileHover={{ scale: 1.06 }}
         whileTap={{ scale: 0.96 }}
-        animate={allOpen ? { scale: 1 } : { scale: [1, 1.04, 1] }}
-        transition={allOpen ? { duration: 0.2 } : { duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+        data-deals-pulse={!allOpen && !resting && !pageHidden || undefined}
         className="relative flex items-center gap-1.5 rounded-full px-2.5 h-6 text-[10px] font-bold uppercase tracking-wider text-white"
         style={{
           background: allOpen
@@ -185,7 +186,7 @@ export default function DealsBar({ settings = {}, resting = false, launcherClien
         <FriendsPanel
           manualPaths={launcherClientPaths}
           onUpdateManualPaths={onUpdateLauncherClientPaths}
-          resting={resting}
+          resting={resting || pageHidden}
           variant="footer"
         />
       </div>

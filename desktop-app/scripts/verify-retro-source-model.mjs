@@ -16,7 +16,10 @@ const merged = mergeRetroImport({ games: [game], categories: [], untouched: true
 let searchCall; let detailCall;
 const api = { searchRetroSource: async value => { searchCall = value; return { ok: true, games: [{ id: '12', name: 'Example' }] }; }, retroSourceDetails: async value => { detailCall = value; return { ok: true, assets: [{ url: 'neolib-background://asset/copied.png' }] }; } };
 assert.equal((await searchWorkshopTitles(api, 'romm', 'Example'))[0].id, '12'); assert.equal(searchCall.source, 'romm'); assert.equal((await loadWorkshopAssets(api, 'screenscraper', { id: 12 }, 'cover'))[0].url.startsWith('neolib-background:'), true); assert.equal(detailCall.id, '12');
-const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8'); assert.ok(app.includes('retroVisibleGames: visibleUnlockedGames')); assert.ok(app.includes('filter(game => !game.retroMetadataReviewed)'));
+const app = fs.readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+assert.ok(app.includes('const unlockedLibraryGames = React.useMemo(() => visibleUnlockedGames(library.games, library.categories, unlockedCategories), [library.games, library.categories, unlockedCategories])'));
+assert.ok(app.includes('retroVisibleGames: unlockedLibraryGames'));
+assert.ok(app.includes('filter(game => !game.retroMetadataReviewed)'));
 const importSource = app.slice(app.indexOf('const importRetroGames ='), app.indexOf('const addTool =', app.indexOf('const importRetroGames =')));
 const libraryRef = { current: { games: [game], categories: [] } }; const reviews = []; let id = 0;
 const importGames = new Function('mergeRetroImport','libraryRef','uid','notify','setLibrary','setShowWizard','setWizardPrefillRoot','setWizardAutoScan','setRefreshReview', importSource + '; return importRetroGames;')(mergeRetroImport, libraryRef, () => `new-${++id}`, () => {}, () => {}, () => {}, () => {}, () => {}, value => reviews.push(value));

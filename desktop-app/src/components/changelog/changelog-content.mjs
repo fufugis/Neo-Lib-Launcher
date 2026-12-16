@@ -1,4 +1,5 @@
 import { V1811_CHANGELOG } from './v1811-changelog.mjs';
+import { V1813_CHANGELOG } from './v1813-changelog.mjs';
 import { V1812_CHANGELOG } from './v1812-changelog.mjs';
 import { V1810_CHANGELOG } from './v1810-changelog.mjs';
 import { V189_CHANGELOG } from './v189-changelog.mjs';
@@ -1120,6 +1121,7 @@ const ARCHIVE_CHANGELOG = [
 // Keep the exhaustive development ledger above for traceability, while the
 // player-facing modal uses concise curated release entries.
 export const CHANGELOG = [
+  V1813_CHANGELOG,
   V1812_CHANGELOG,
   V1811_CHANGELOG,
   V1810_CHANGELOG,

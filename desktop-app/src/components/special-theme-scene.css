@@ -1,0 +1,129 @@
+/* The sheet follows the same cover crop, focal point and parent motion as
+   the pixels. Container units also work inside the small Lounge preview. */
+.special-desktop-art {
+  position: absolute;
+  inset: -2.5%;
+  transform: scale(1.02);
+}
+.special-desktop-art > .theme-artwork {
+  inset: 0;
+  transform: none;
+  mix-blend-mode: normal;
+  will-change: auto;
+}
+.special-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+  --focus-x: var(--lounge-backdrop-position-x, 50%);
+  --focus-y: var(--lounge-backdrop-position-y, 50%);
+}
+.special-scene-sheet {
+  position: absolute;
+  left: var(--focus-x);
+  top: var(--focus-y);
+  transform: translate(calc(-1 * var(--focus-x)), calc(-1 * var(--focus-y)));
+  width: max(100cqw, calc(100cqh * var(--scene-ratio)));
+  aspect-ratio: var(--scene-ratio);
+}
+.scene-light, .scene-orbit {
+  position: absolute;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+}
+.scene-light {
+  background: radial-gradient(closest-side, rgb(var(--lamp) / .88), rgb(var(--lamp) / .33) 22%, transparent);
+  animation: scene-breathe calc(var(--period) * var(--scene-pace)) var(--phase) ease-in-out infinite alternate;
+}
+.scene-light::before {
+  content: '';
+  position: absolute;
+  background: #fff9db;
+  box-shadow: 0 0 8px 2px rgb(var(--lamp) / .86);
+}
+.scene-halo::before { content: none; }
+.scene-halo {
+  background: radial-gradient(closest-side, rgb(var(--lamp) / .22), rgb(var(--lamp) / .32) 51%, transparent);
+}
+.scene-lantern::before { inset: 42% 46%; border-radius: 25%; }
+.scene-glint::before {
+  inset: 9%;
+  background: white;
+  clip-path: polygon(50% 0, 53% 45%, 98% 50%, 53% 54%, 50% 100%, 47% 54%, 2% 50%, 47% 45%);
+  animation: scene-flash calc(var(--period) * var(--scene-pace)) var(--phase) ease-in-out infinite;
+}
+.scene-sun::before {
+  inset: 49.6% -29%;
+  background: linear-gradient(90deg, transparent, #ffd39077 33%, #fff 50%, #ffd39077 67%, transparent);
+  box-shadow: none;
+}
+.scene-strip::before, .scene-strip-angle::before { inset: 31% 48.5%; border-radius: 5px; }
+.scene-strip-angle { rotate: -45deg; }
+.scene-weld { rotate: -45deg; background: none; }
+.scene-weld::before {
+  inset: 49.4% 35%;
+  background: linear-gradient(90deg, transparent, #ffae36, #fff, transparent);
+  animation: scene-weld calc(6s * var(--scene-pace)) var(--phase) ease-in-out infinite;
+}
+.scene-orbit { color: #e1faff; }
+.scene-orbit svg {
+  width: 100%;
+  height: 100%;
+  animation: scene-spin calc(var(--revolution) * var(--scene-pace)) linear infinite;
+}
+.scene-prism { --revolution: 77s; color: #ffe3b2; }
+.lounge-living-backdrop .scene-prism { color: #ffefbd; }
+.lounge-living-backdrop .scene-prism svg { stroke-width: 1.15; }
+.scene-spell { --revolution: 13s; color: #acffff; }
+.scene-galaxy { --revolution: 47s; transform: rotate(-23deg) scaleY(.58); color: #ffd1f5; }
+.scene-galaxy svg { animation-direction: reverse; }
+@keyframes scene-breathe {
+  from { opacity: .42; }
+  to { opacity: 1; }
+}
+@keyframes scene-flash {
+  0%, 52%, 100% { opacity: .22; transform: scale(.34); }
+  65% { opacity: 1; transform: scale(1); }
+}
+@keyframes scene-spin { to { transform: rotate(360deg); } }
+@keyframes scene-weld {
+  0%, 42% { opacity: 0; transform: translateX(-118%); }
+  60%, 74% { opacity: 1; }
+  91%, 100% { opacity: 0; transform: translateX(118%); }
+}
+
+.special-trim, [data-special-theme] .neolib-special-action-art > .special-trim {
+  position: absolute;
+  inset: auto 0 -22px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  color: rgb(var(--accent));
+  opacity: min(1, calc(var(--special-ui-decoration-opacity, 0) * 1.9));
+}
+.special-trim[data-emblem='anime'] { color: #ffadd5; }
+.special-trim[data-emblem='colorful'] { color: #efd0ff; }
+.special-trim[data-emblem='pro'] { color: #ffbc54; }
+.special-trim[data-emblem='moonlit-arcana'] { color: #aff8ff; }
+.special-trim[data-emblem='cosmic-citadel'] { color: #ffdfa2; }
+.special-trim svg { width: 84px; height: 24px; filter: drop-shadow(0 0 5px currentColor); }
+.special-trim::before, .special-trim::after {
+  content: '';
+  width: min(37%, 320px);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, currentColor);
+}
+.special-trim::after { transform: rotate(180deg); }
+
+.special-scene[data-pace='calm'] .scene-light, .special-scene[data-pace='calm'] .scene-light::before,
+.special-scene[data-pace='calm'] .scene-orbit svg {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .special-scene .scene-light, .special-scene .scene-light::before, .special-scene .scene-orbit svg,
+  .special-desktop-art.theme-artwork-drift { animation: none; }
+}

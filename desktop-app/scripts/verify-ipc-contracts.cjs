@@ -209,6 +209,9 @@ async function main() {
   await verifyResponseGuard(metadata, 'metadata:auto', [{ query: 'Portal 2' }], { source: 'steam', name: [] }, {}, null);
   await verifyResponseGuard(metadata, 'metadata:expandCandidate', [{ candidate: { source: 'steam', id: '620', name: 'Portal 2' } }], [], {}, null);
   await verifyResponseGuard(metadata, 'metadata:listCandidates', [{ source: 'steam', query: 'Portal 2' }], { candidates: [{ source: 'steam', id: '', name: 'Portal 2' }] }, {}, { candidates: [], error: 'The metadata candidate service returned an invalid result.', code: 'INVALID_RESPONSE' });
+  const good = {source:'steam', id:620, name:'Portal 2'};
+  metadata.results['metadata:listCandidates'] = {candidates:[null,good,{source:'steam',id:'',name:'Invalid'}]};
+  assert.deepEqual((await metadata.handlers['metadata:listCandidates']({}, {source:'all',query:'Portal'})).candidates,[good]);
   await verifyResponseGuard(metadata, 'metadata:deriveHints', [{ currentName: 'Portal 2' }], { hints: [{ query: '', evidence: 'Name' }] }, {}, { hints: [], error: 'Metadata hints returned an invalid result.', code: 'INVALID_RESPONSE' });
   await verifyResponseGuard(metadata, 'artwork:steamGridDb', [{ apiKey: 'player-key', action: 'assets', gameId: '1', kind: 'cover' }], { ok: true, assets: [{ id: '1', url: 'javascript:bad', thumb: 'https://cdn.test/thumb.png', author: 'Artist', nsfw: false, humor: false }] }, {}, { ok: false, code: 'INVALID_RESPONSE', error: 'SteamGridDB returned an invalid artwork response.' });
   await verifyServiceResultPreserved(metadata, 'metadata:auto', [{ query: 'Unknown' }], null);
@@ -438,10 +441,14 @@ async function main() {
   assert.equal(await persistenceHandlers['library:save']({}, { games: [{ id: 'g1', optionalField: undefined }], categories: [] }), true);
   assert.deepEqual(await persistenceHandlers['library:load']({}), documentResults.library);
   documentResults.library = [];
-  assert.deepEqual(await persistenceHandlers['library:load']({}), {});
+  assert.equal(await persistenceHandlers['library:load']({}), null, 'Invalid Library response must be distinct from a new Library');
   documentResults.library = { games: [], categories: [] };
   documentResults.settings = [];
-  assert.deepEqual(await persistenceHandlers['settings:load']({}), {});
+  assert.equal(await persistenceHandlers['settings:load']({}), null);
+  const load = documents.loadLibrary;
+  documents.loadLibrary = async () => { throw new Error('Read temporarily unavailable'); };
+  assert.equal(await persistenceHandlers['library:load']({}), null);
+  documents.loadLibrary = load;
   documentResults.settings = { theme: 'home' };
 
   const backupHandlers = {};

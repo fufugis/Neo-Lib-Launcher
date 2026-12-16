@@ -1,0 +1,132 @@
+const assert = require('node:assert/strict');
+module.exports = async ({win,run,wait,actions,until,command,count,delayed}) => {
+  await run(`window.filter = () => document.querySelector('[aria-label="Calendar game filter"]');void 0`);
+  assert.equal(await run('filter().value'),'g7');
+  assert.equal(await run('filter().options.length'),2,'only saved option and all games needed at startup');
+  // The offscreen test window has no OS focus. Use Chromium's focus emulation for focusin and keyboard events.
+  await command('Emulation.setFocusEmulationEnabled',{enabled:true});
+  await run('filter().focus();void 0');
+  assert(await run('document.activeElement===filter()'));
+  assert.equal(await run('filter().options.length'),count+1);
+  assert.equal(await run('filter().value'),'g7');
+  await run("filter().value='g9';filter().dispatchEvent(new Event('change',{bubbles:true}));void 0");
+  await wait(250);
+  assert(actions.includes('calendar:g9'),'filter selection persisted');
+
+  // Exercise real widget controls before navigating to another page.
+  await until("document.querySelectorAll('.home-story').length===4", 'four stories');
+  assert(await run("document.querySelector('.home-story img')?.naturalWidth > 0"), 'uses local game art');
+  await run("document.querySelector('[aria-label=\"Next story\"]').click();void 0");
+  await until("document.querySelector('.home-stories-list').scrollLeft > 0",'story rail advances');
+  await run("document.querySelectorAll('.home-story')[1].click();void 0");
+  await until("by('home-news-detail')?.textContent.includes('Test story 1')",'open matching story');
+  await run("document.querySelector('[aria-label=\"Close news\"]').click();void 0");
+  const firstRank = () => run("document.querySelector('.home-rank-title').textContent");
+  assert.equal(await firstRank(),'Orbit 00004');
+  await run("by('home-top-played').querySelector('[aria-pressed=false]').click();void 0");
+  await until("document.querySelector('.home-rank-title').textContent==='Orbit 00005'",'all-time ranking');
+  await run("by('home-top-played').querySelector('input').click();void 0");
+  await until("filter().closest('section').querySelector('button[aria-pressed=true]:last-child')?.textContent.includes('Exclude ROMs')",'shared ROM filter');
+  await run("by('home-top-played').querySelector('input').click();void 0");
+  assert.equal(await run("by('home-pane-top-played').textContent.split('Top 5 played').length-1"),1);
+  console.log('PASS: one title, news artwork and scrolling, story selection, ranking scope and shared ROM filter');
+  await run("window.storageRows = by('storage-results-list');void 0");
+  assert(await run("storageRows.closest('section').innerText.includes('"+count+"')"),'full count');
+  const total = (count*(count+1)/2048).toFixed(1);
+  assert(await run("storageRows.closest('section').innerText.includes('"+total+" GB')"),'full total in GiB');
+  assert(await run('storageRows.querySelectorAll("[data-storage-game]").length < 60'));
+  assert.equal(await run('storageRows.querySelector("[data-storage-game]").dataset.storageGame'),'g'+(count-1));
+  await run("storageRows.scrollIntoView();storageRows.scrollTop=storageRows.scrollHeight;void 0");
+  await until("!!storageRows.querySelector('[data-storage-game=g0]')",'last storage row');
+  await run("storageRows.querySelector('[data-storage-game=g0] button[title]').click();void 0");
+  await wait(150);
+  assert(actions.includes('C:/Synthetic/folder0'),'open action for the correct measured folder');
+  console.log('PASS: all sizes counted, last row accessible, folder, large calendar filter and saved selection');
+
+  const click = async id => { await until("!!by('"+id+"')",id);await run("by('"+id+"').click();void 0"); };
+  await click('tab-library');
+  await until("!!by('detail-title')",'initial game');
+  await until("by('detail-title')?.innerText.includes('00000')",'first game');
+  for (let i=0; i<60 && delayed.length<2; i++) await wait(50);
+  assert.equal(delayed.length,2,'initial game requests are in flight');
+  actions.length=0;
+  await run(`(async()=>{
+    for (const id of [1,2,3,4]) {
+      by('game-row-g'+id).click();
+      await new Promise(resolve=>setTimeout(resolve,30));
+    }
+  })()`);
+  await until("by('detail-title')?.innerText.includes('00004')",'final game');
+  const current = "by('steam-manifest-line')?.textContent.includes('fixture-5') && by('game-update-available')?.textContent.includes('5 MB')";
+  await until(current, 'final game manifest and update size');
+  for (const send of delayed.splice(0)) send();
+  await wait(150);
+  assert(await run(current),'older responses must never replace the current game');
+  assert.deepEqual(actions.filter(a=>a.startsWith('scan:')),['scan:g4']);
+  assert.deepEqual(actions.filter(a=>a.startsWith('manifest:')),['manifest:5']);
+  const widths = () => run(`(()=>{const p=by('preview-layout-fit');return [p.clientWidth,p.firstElementChild.offsetWidth]})()`);
+  const checkDetails = () => run(`(() => {
+    const story=by('game-story-panel'), genres=by('game-genre-profile');
+    const edges = ['game-story-panel','game-detail-list','game-media-gallery','game-genre-profile'];
+    return edges.every(id=>getComputedStyle(by(id)).borderLeftWidth==='0px' && by(id).scrollWidth<=by(id).clientWidth+1)
+      && genres.getBoundingClientRect().top >= story.querySelector('p').getBoundingClientRect().bottom;
+  })()`);
+  assert(await checkDetails(),'game details use one surface and put genres below the description');
+  await run("by('game-media-gallery').querySelectorAll('button')[1].click();void 0");
+  await until("by('game-media-gallery').textContent.includes('2 /')",'switch gallery image');
+  const old = await widths();
+  assert.equal(old[0],old[1]);
+  win.setSize(1140,780);
+  await wait(300);
+  const small = await widths();
+  assert.equal(small[0],small[1]);
+  assert(small[0]<old[0]);
+  assert(await checkDetails(),'facts, gallery and description still fit at a narrower width');
+  console.log('PASS: transient scans skipped, final game data visible, stale replies ignored, preview followed resize');
+  await click('sidebar-rail-settings-menu-btn');await click('sidebar-rail-settings-btn');
+  await until("!!by('opt-game-rest-mode')",'Settings');
+  await wait(400);
+  const bounds = () => run(`(()=>{const r=by('settings-modal').firstElementChild.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]})()`);
+  const mouse = (type,x,y,buttons) => command('Input.dispatchMouseEvent',{type,x,y,buttons,button:'left',clickCount:1});
+  const before=await bounds();
+  await require('./verify-settings-navigation.cjs')({run,click,command,until});
+  assert.deepEqual(await bounds(),before,'all Settings pages share the same window bounds');
+  const x=before[0]+80, y=before[1]+24;
+  await mouse('mousePressed',x,y,1);
+  await mouse('mouseMoved',x+65,y+20,1);
+  await mouse('mouseReleased',x+65,y+20,0);
+  await wait(90);
+  const moved=await bounds();
+  assert(Math.abs(moved[0]-before[0]-65)<=2,'drag offset '+JSON.stringify({before,moved}));
+  await mouse('mouseMoved',x+90,y+18,0);
+  assert.deepEqual(await bounds(),moved,'released modal follows no further mouse input');
+  await mouse('mousePressed',moved[0]+95,moved[1]+23,1);
+  await mouse('mouseMoved',2,2,1);
+  await mouse('mouseReleased',2,2,0);
+  const edge = await bounds();
+  assert(Math.abs(edge[0])<=1 && Math.abs(edge[1])<=1,'drag clamped to viewport');
+  await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until("!by('settings-modal')",'Escape');
+  await click('sidebar-rail-settings-menu-btn');await click('sidebar-rail-settings-btn');
+  await wait(400);
+  assert.deepEqual(await bounds(),before,'new modal is centered');
+  await run("by('settings-modal').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));void 0");
+  await until("!by('settings-modal')",'backdrop');
+  await click('sidebar-rail-settings-menu-btn');await click('sidebar-rail-manage-addons-btn');
+  await until("!!by('addon-settings') && !!by('settings-page-addons')?.offsetHeight",'Manage Addons opens Addons directly');
+  await click('settings-done-btn');
+  await until("!by('settings-modal')",'Done');
+  await click('tab-home');
+  await until('!!filter()','Home');
+  assert.equal(await run('filter().value'),'g9');
+  assert(await run(`(() => {
+    const pane = by('home-pane-top-played').querySelector('.home-pane-body');
+    const rows = pane.querySelectorAll('.home-rank');
+    return rows.length === 5 && pane.scrollWidth <= pane.clientWidth + 1 &&
+      rows[4].getBoundingClientRect().bottom <= pane.getBoundingClientRect().bottom + 1;
+  })()`), 'all five rankings fit the default widget after resizing the window');
+  await run("filter().dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));void 0");
+  assert.equal(await run('filter().options.length'),count+1);
+  assert.deepEqual(await run('timing.errors'),[]);
+  console.log('PASS: Settings drag, release, bounds, Escape, reopen, backdrop, mouse calendar options');
+};

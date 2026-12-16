@@ -56,10 +56,8 @@ export default function GameNewsAlert({ alert, onDismiss, onOpen, muted = false 
               borderBottom: '1px solid rgb(var(--border))',
             }}
           >
-            <motion.div
-              animate={{ scale: [1, 1.1, 1] }}
-              transition={{ duration: 2, repeat: Infinity }}
-              className="grid h-9 w-9 place-items-center rounded-full"
+            <div
+              className="library-news-bell grid h-9 w-9 place-items-center rounded-full"
               style={{
                 background: 'linear-gradient(135deg, rgb(var(--accent)) 0%, rgb(var(--accent-2)) 100%)',
                 color: 'rgb(var(--surface))',
@@ -67,7 +65,7 @@ export default function GameNewsAlert({ alert, onDismiss, onOpen, muted = false 
               }}
             >
               <Bell size={16} />
-            </motion.div>
+            </div>
             <div className="min-w-0 flex-1">
               <div className="text-[10px] uppercase tracking-[0.28em] text-[rgb(var(--accent))] font-bold">
                 Watched game — new news

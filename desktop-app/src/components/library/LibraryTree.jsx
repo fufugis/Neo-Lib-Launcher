@@ -1,6 +1,7 @@
 import React from 'react';
+import GameBlocks, { estimateGameRow } from './GameBlocks';
 import GameArtwork from '../GameArtwork';
-import { motion, AnimatePresence, useDragControls } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   RefreshCw, Trash2, Pencil, FolderOpen, MoreVertical, Lock, ChevronRight, ChevronDown,
   Tag, GripVertical, Terminal, Info, ArrowUp, ArrowDown, EyeOff, Pin, PinOff,
@@ -8,7 +9,7 @@ import {
 } from 'lucide-react';
 import { categoryHeaderLabel } from '../../lib/categoryHeaderLabel.mjs';
 import { cn, colorFromId, formatPlaytime, playtimeSource } from '../../lib/utils';
-import { renderForegroundPortal } from '../ui/VisualBoundary';
+import LibraryActionMenu from './LibraryActionMenu';
 import { splitLibrarySections } from './library-tree-model.mjs';
 
 /**
@@ -172,7 +173,7 @@ export function LibrarySection({
           if (isUncat || c.system==='tools') return;
           e.preventDefault();
           e.stopPropagation();
-          onCategoryContext(c, { x: e.clientX, y: e.clientY });
+          onCategoryContext(c, { x: e.clientX, y: e.clientY, trigger: e.currentTarget.querySelector('[data-testid^="section-menu-btn-"]') });
         }}
         onClick={() => {
           if (section.isGhost) onUnlockCategory();
@@ -222,6 +223,7 @@ export function LibrarySection({
           className="grid shrink-0 place-items-center rounded-md border border-[rgb(var(--border)/0.9)] bg-[rgb(var(--surface)/0.56)] text-[rgb(var(--accent-2))] shadow-sm transition hover:border-[rgb(var(--accent)/0.68)] hover:bg-[rgb(var(--accent)/0.14)] hover:text-ink"
           style={{ width: categoryControlSize, height: categoryControlSize }}
           title={section.isGhost ? 'Unlock Private category' : collapsed ? 'Expand category' : 'Collapse category'}
+          aria-expanded={section.isGhost ? undefined : !collapsed}
           aria-label={section.isGhost ? 'Unlock Private category' : collapsed ? 'Expand category' : 'Collapse category'}
         >
           {section.isGhost ? <Lock size={categoryArrowSize} strokeWidth={2.6} /> : collapsed ? <ChevronRight size={categoryArrowSize} strokeWidth={3} /> : <ChevronDown size={categoryArrowSize} strokeWidth={3} />}
@@ -336,9 +338,10 @@ export function LibrarySection({
               e.preventDefault();
               e.stopPropagation();
               const r = e.currentTarget.getBoundingClientRect();
-              onCategoryContext(c, { x: r.right - 8, y: r.bottom + 4 });
+              onCategoryContext(c, { x: r.right - 8, y: r.bottom + 4, trigger: e.currentTarget });
             }}
             title="Category options"
+            aria-label={`Options for ${c.name}`}
             className={cn(
               'ml-1 grid shrink-0 place-items-center rounded transition-colors',
               'text-muted/70 hover:text-ink hover:bg-[rgb(var(--accent)/0.15)]',
@@ -372,9 +375,11 @@ export function LibrarySection({
                   Empty — drop a game here.
                 </div>
               ) : (
-                section.games.map((g, idx) => (
+                <GameBlocks games={section.games} eager={!sectionIdx} estimate={n => n * estimateGameRow(size, rowGap, showSubcatStrip, iconPosition)}>
+                {(g, idx, entrance) => (
                   <LibraryGameRow
                     key={g.id}
+                    entrance={entrance}
                     g={g}
                     size={size}
                     iconPosition={iconPosition}
@@ -395,7 +400,8 @@ export function LibrarySection({
                     onMoveBetween={onMoveGameToCategory}
                     categories={categories}
                   />
-                ))
+                )}
+                </GameBlocks>
               )}
             </div>
           </motion.div>
@@ -423,37 +429,11 @@ const MemoizedLibraryGameRow = React.memo(function LibraryGameRowContent({
   g, size, selected, onClick, onContext, fromCatId, indexInCat,
   onReorderInCat, onMoveBetween, categories,
   iconPosition = 'left', rowGap = 2, showCategoryDot = true, showSubcatStrip = true, isPinned = false, flatList = false,
-  iconOnly = false, selectionMode = false,
+  iconOnly = false, selectionMode = false, entrance = true,
 }) {
   const [menu, setMenu] = React.useState({ open: false, x: 0, y: 0 });
-  const ref = React.useRef(null);
-
-  React.useEffect(() => {
-    const close = (e) => {
-      // Close on any click anywhere — the menu items themselves stopPropagate before closing
-      setMenu((m) => (m.open ? { ...m, open: false } : m));
-    };
-    if (menu.open) {
-      document.addEventListener('mousedown', close);
-      document.addEventListener('contextmenu', close);
-    }
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('contextmenu', close);
-    };
-  }, [menu.open]);
-
-  const openMenuAt = (x, y) => {
-    // Clamp to viewport
-    const W = window.innerWidth, H = window.innerHeight;
-    const w = 240, h = 320;
-    setMenu({
-      open: true,
-      x: Math.min(x, W - w - 8),
-      y: Math.min(y, H - h - 8),
-    });
-  };
-
+  const openMenuAt = (x, y, trigger) => setMenu({ open: true, x, y, trigger });
+  const closeMenu = () => setMenu({ open: false });
   const isSmall = size.id === 'small';
   const isBig = size.id === 'big';
   const isNewToLibrary = g.librarySeenAt === null;
@@ -465,9 +445,9 @@ const MemoizedLibraryGameRow = React.memo(function LibraryGameRowContent({
 
   return (
     <motion.div
-      ref={ref}
       layout
-      initial={{ opacity: 0, x: -6 }}
+      layoutDependency={indexInCat}
+      initial={entrance ? { opacity: 0, x: -6 } : false}
       animate={{ opacity: 1, x: 0 }}
       exit={{ opacity: 0, x: -6 }}
       transition={{ duration: 0.14 }}
@@ -507,9 +487,17 @@ const MemoizedLibraryGameRow = React.memo(function LibraryGameRowContent({
           onMoveBetween(gameId, rawFromCat === '__uncat__' ? null : rawFromCat, fromCatId, { copy: e.ctrlKey, beforeGameId: g.id });
         }
       }}
-      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenuAt(e.clientX, e.clientY); }}
+      onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenuAt(e.clientX, e.clientY, e.currentTarget.querySelector('button')); }}
+      onKeyDown={event => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const b = event.currentTarget.getBoundingClientRect();
+        openMenuAt(b.left + 12, b.bottom, event.target);
+      }}
       onClick={onClick}
       data-testid={`game-row-${g.id}`}
+      data-mascot-interest={Number(g.rating) === 5 ? 'favourite' : 'game'}
       title={iconOnly ? ((g.name || 'Untitled') + (g.libraryToolId != null ? ' · Tools' : '')) : undefined}
       className={cn(
         'group relative flex min-w-0 cursor-pointer items-center gap-2.5 overflow-hidden rounded-md transition-colors',
@@ -539,7 +527,15 @@ const MemoizedLibraryGameRow = React.memo(function LibraryGameRowContent({
           : {}),
       }}
     >
+      {Number(g.rating) === 5 && <i aria-hidden="true" className="favorite-ring" />}
       {iconOnly && g.libraryToolId != null && <span data-testid={`tool-tag-${g.id}`} className="absolute bottom-0 right-0 z-10 rounded bg-panel p-0.5 text-ink" title="Tools"><Wrench size={11}/></span>}
+      {/* Native activation follows the same selection path as a pointer.
+          Keep the menu as a separate control and preserve native row dragging. */}
+      <button type="button" data-testid={`select-game-${g.id}`}
+        aria-label={g.name || 'Untitled'} title={g.name || 'Untitled'} aria-pressed={selectionMode ? selected : undefined}
+        aria-current={!selectionMode && selected ? 'true' : undefined}
+        style={{ position: 'absolute', zIndex: 0 }}
+        className="inset-0 h-full w-full rounded-md focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-[rgb(var(--accent))]" />
       {/* Selection bar */}
       <span
         className={cn(
@@ -636,56 +632,53 @@ const MemoizedLibraryGameRow = React.memo(function LibraryGameRowContent({
 
       {/* Hover menu trigger */}
       {!iconOnly && <button
+        type="button" aria-label={`Options for ${g.name || 'Untitled'}`} aria-expanded={menu.open}
         data-testid={`game-row-menu-${g.id}`}
         onClick={(e) => {
           e.stopPropagation();
           const r = e.currentTarget.getBoundingClientRect();
-          openMenuAt(r.right - 8, r.bottom + 4);
+          openMenuAt(r.right - 8, r.bottom + 4, e.currentTarget);
         }}
-        className="opacity-0 group-hover:opacity-100 text-muted hover:text-ink transition-opacity"
+        className="relative z-10 shrink-0 rounded text-muted opacity-0 transition-opacity hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
       >
         <MoreVertical size={13} />
       </button>}
 
-      {menu.open && renderForegroundPortal(
-        <motion.div
-          initial={{ opacity: 0, scale: 0.96, y: -4 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          transition={{ duration: 0.12 }}
-          onClick={(e) => e.stopPropagation()}
-          onMouseDown={(e) => e.stopPropagation()}
-          onContextMenu={(e) => e.stopPropagation()}
-          style={{ position: 'fixed', top: menu.y, left: menu.x, zIndex: 200, width: 240 }}
-          className="overflow-hidden rounded-lg hairline glass shadow-2xl py-1"
-        >
-          <Item icon={<RefreshCw size={13} />} label={g.libraryToolId != null ? 'Edit tool metadata' : 'Refresh info (this game)'} onClick={() => { setMenu({ ...menu, open: false }); onContext('refetch'); }} testid={`game-ctx-refetch-${g.id}`} />
-          <Item icon={<Wand2 size={13} />} label="Re-search by name…" onClick={() => { setMenu({ ...menu, open: false }); onContext('research'); }} testid={`game-ctx-research-${g.id}`} />
-          <Divider />
-          <Item
-            icon={isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-            label={isPinned ? 'Unpin from top' : 'Pin to top (max 5)'}
-            onClick={() => { setMenu({ ...menu, open: false }); onContext(isPinned ? 'unpin' : 'pin'); }}
-            testid={`game-ctx-pin-${g.id}`}
-          />
-          <Divider />
-          <Item icon={<Pencil size={13} />} label="Rename" onClick={() => { setMenu({ ...menu, open: false }); onContext('rename'); }} testid={`game-ctx-rename-${g.id}`} />
-          <Item icon={<Terminal size={13} />} label="Edit launch args" onClick={() => { setMenu({ ...menu, open: false }); onContext('args'); }} testid={`game-ctx-args-${g.id}`} />
-          <Item icon={<Info size={13} />} label={g.libraryToolId != null ? 'Edit tool' : 'Edit game'} onClick={() => { setMenu({ ...menu, open: false }); onContext('details'); }} testid={`game-ctx-details-${g.id}`} />
-          <Divider />
-          <Item icon={<Tag size={13} />} label="Manage categories…" onClick={() => { setMenu({ ...menu, open: false }); onContext('manage-categories'); }} testid={`game-ctx-cats-${g.id}`} />
-          <Item icon={<FolderOpen size={13} />} label="Reveal in folder" onClick={() => { setMenu({ ...menu, open: false }); onContext('reveal'); }} testid={`game-ctx-reveal-${g.id}`} />
-          {g.libraryToolId == null && <Item icon={<ArchiveRestore size={13} />} label="Save game folder…" onClick={() => { setMenu({ ...menu, open: false }); onContext('save-games'); }} testid={`game-ctx-save-games-${g.id}`} />}
-          {g.launchDoctorSuggested && <Item icon={<Stethoscope size={13} />} label="Launch Doctor" onClick={() => { setMenu({ ...menu, open: false }); onContext('launch-doctor'); }} testid={`game-ctx-launch-doctor-${g.id}`} />}
-          <Divider />
-          {g.libraryToolId == null && <Item icon={<RotateCcw size={13} />} label="Reset playtime to 0" onClick={() => { setMenu({ ...menu, open: false }); onContext('reset-playtime'); }} testid={`game-ctx-reset-playtime-${g.id}`} />}
-          {g.libraryToolId == null && <Item icon={<RefreshCw size={13} />} label="Re-import from Steam" onClick={() => { setMenu({ ...menu, open: false }); onContext('reimport-steam'); }} testid={`game-ctx-reimport-steam-${g.id}`} />}
-          <Divider />
-          <Item icon={<Trash2 size={13} />} label="Remove from library" danger onClick={() => { setMenu({ ...menu, open: false }); onContext('remove'); }} testid={`game-ctx-remove-${g.id}`} />
-        </motion.div>,
-      )}
+      {menu.open && <GameActions menu={menu} closeMenu={closeMenu} g={g} onContext={onContext} isPinned={isPinned} />}
     </motion.div>
   );
 });
+
+function GameActions({ menu, closeMenu, g, onContext, isPinned }) {
+  return (
+    <LibraryActionMenu anchor={menu} testid={`game-options-${g.id}`} label={`Options for ${g.name || 'Untitled'}`}
+      onClose={closeMenu}>
+      <Item icon={<RefreshCw size={13} />} label={g.libraryToolId != null ? 'Edit tool metadata' : 'Refresh info (this game)'} onClick={() => { closeMenu(); onContext('refetch'); }} testid={`game-ctx-refetch-${g.id}`} />
+      <Item icon={<Wand2 size={13} />} label="Re-search by name…" onClick={() => { closeMenu(); onContext('research'); }} testid={`game-ctx-research-${g.id}`} />
+      <Divider />
+      <Item
+        icon={isPinned ? <PinOff size={13} /> : <Pin size={13} />}
+        label={isPinned ? 'Unpin from top' : 'Pin to top (max 5)'}
+        onClick={() => { closeMenu(); onContext(isPinned ? 'unpin' : 'pin'); }}
+        testid={`game-ctx-pin-${g.id}`}
+      />
+      <Divider />
+      <Item icon={<Pencil size={13} />} label="Rename" onClick={() => { closeMenu(); onContext('rename'); }} testid={`game-ctx-rename-${g.id}`} />
+      <Item icon={<Terminal size={13} />} label="Edit launch args" onClick={() => { closeMenu(); onContext('args'); }} testid={`game-ctx-args-${g.id}`} />
+      <Item icon={<Info size={13} />} label={g.libraryToolId != null ? 'Edit tool' : 'Edit game'} onClick={() => { closeMenu(); onContext('details'); }} testid={`game-ctx-details-${g.id}`} />
+      <Divider />
+      <Item icon={<Tag size={13} />} label="Manage categories…" onClick={() => { closeMenu(); onContext('manage-categories'); }} testid={`game-ctx-cats-${g.id}`} />
+      <Item icon={<FolderOpen size={13} />} label="Reveal in folder" onClick={() => { closeMenu(); onContext('reveal'); }} testid={`game-ctx-reveal-${g.id}`} />
+      {g.libraryToolId == null && <Item icon={<ArchiveRestore size={13} />} label="Save game folder…" onClick={() => { closeMenu(); onContext('save-games'); }} testid={`game-ctx-save-games-${g.id}`} />}
+      {g.launchDoctorSuggested && <Item icon={<Stethoscope size={13} />} label="Launch Doctor" onClick={() => { closeMenu(); onContext('launch-doctor'); }} testid={`game-ctx-launch-doctor-${g.id}`} />}
+      <Divider />
+      {g.libraryToolId == null && <Item icon={<RotateCcw size={13} />} label="Reset playtime to 0" onClick={() => { closeMenu(); onContext('reset-playtime'); }} testid={`game-ctx-reset-playtime-${g.id}`} />}
+      {g.libraryToolId == null && <Item icon={<RefreshCw size={13} />} label="Re-import from Steam" onClick={() => { closeMenu(); onContext('reimport-steam'); }} testid={`game-ctx-reimport-steam-${g.id}`} />}
+      <Divider />
+      <Item icon={<Trash2 size={13} />} label="Remove from library" danger onClick={() => { closeMenu(); onContext('remove'); }} testid={`game-ctx-remove-${g.id}`} />
+    </LibraryActionMenu>
+  );
+}
 
 function Item({ icon, label, onClick, testid, danger }) {
   return (
@@ -693,7 +686,7 @@ function Item({ icon, label, onClick, testid, danger }) {
       data-testid={testid}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors',
+        'flex w-full items-center gap-2.5 px-3 py-1.5 text-left text-xs transition-colors focus-visible:bg-[rgb(var(--accent)/0.18)]',
         danger ? 'text-red-400 hover:bg-red-500/10' : 'text-ink hover:bg-[rgb(var(--accent)/0.10)]'
       )}
     >
@@ -709,34 +702,7 @@ function Divider() {
 
 /* ---------------- Category context menu ---------------- */
 export function CategoryContextMenu({ open, anchor, category, onClose, onAction }) {
-  const ref = React.useRef(null);
-  const dragControls = useDragControls();
-  React.useEffect(() => {
-    if (!open) return undefined;
-    const close = (e) => {
-      if (ref.current && ref.current.contains(e.target)) return;
-      onClose();
-    };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('contextmenu', close);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('contextmenu', close);
-    };
-  }, [open, onClose]);
-
   if (!open || !category || !anchor) return null;
-  const menuPos = {
-    x: Math.max(10, Math.min(anchor.x, window.innerWidth - 236)),
-    y: Math.max(10, Math.min(anchor.y, window.innerHeight - 80)),
-  };
-  const dragBounds = {
-    left: Math.min(0, 10 - menuPos.x),
-    right: Math.max(0, window.innerWidth - menuPos.x - 236),
-    top: Math.min(0, 10 - menuPos.y),
-    bottom: Math.max(0, window.innerHeight - menuPos.y - 80),
-  };
-
   const items = [
     { icon: <Pencil size={13} />, label: 'Rename / recolor', action: 'edit' },
     category.private
@@ -748,31 +714,9 @@ export function CategoryContextMenu({ open, anchor, category, onClose, onAction 
     { icon: <Trash2 size={13} />, label: 'Delete category', action: 'delete', danger: true },
   ];
 
-  return renderForegroundPortal(
-    <motion.div
-      ref={ref}
-      drag
-      dragControls={dragControls}
-      dragListener={false}
-      dragMomentum={false}
-      dragElastic={0}
-      dragConstraints={dragBounds}
-      initial={{ opacity: 0, scale: 0.96 }}
-      animate={{ opacity: 1, scale: 1 }}
-      style={{ position: 'fixed', top: menuPos.y, left: menuPos.x, zIndex: 200 }}
-      onClick={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
-      onContextMenu={(e) => e.stopPropagation()}
-      data-testid="category-context-menu"
-      className="w-56 overflow-hidden rounded-lg hairline glass shadow-2xl py-1"
-    >
-      <div
-        onPointerDown={(e) => dragControls.start(e)}
-        className="cursor-move px-3 pt-1 pb-2 text-[10px] uppercase tracking-wider text-muted select-none flex items-center gap-1.5"
-        title="Drag to move"
-      >
-        <GripVertical size={10} /> {category.name}
-      </div>
+  return (
+    <LibraryActionMenu anchor={anchor} label="Category options" testid="category-context-menu"
+      heading={category.name || 'Category'} onClose={onClose}>
       {items.map((it, i) =>
         it.divider ? (
           <Divider key={i} />
@@ -787,7 +731,7 @@ export function CategoryContextMenu({ open, anchor, category, onClose, onAction 
           />
         )
       )}
-    </motion.div>,
+    </LibraryActionMenu>
   );
 }
 
@@ -799,6 +743,9 @@ export function CategoryContextMenu({ open, anchor, category, onClose, onAction 
  * the column-split logic). Max 5 enforced by App.jsx on pin action.
  */
 export function PinnedStrip({ games, selectedId, onSelect, onContext, selectionMode = false, selectedIds = new Set() }) {
+  const [anchor, setAnchor] = React.useState(null);
+  const pinned = anchor && games?.find(game => game.id === anchor.id);
+  React.useEffect(() => { if (!pinned) setAnchor(null); }, [pinned]);
   if (!games || games.length === 0) return null;
   return (
     <div
@@ -818,9 +765,18 @@ export function PinnedStrip({ games, selectedId, onSelect, onContext, selectionM
             key={g.id}
             data-testid={`pinned-tile-${g.id}`}
             onClick={() => onSelect(g.id)}
+            aria-pressed={selectionMode ? selectedIds.has(g.id) : undefined}
+            aria-expanded={pinned?.id === g.id}
+            onKeyDown={event => {
+              if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+              event.preventDefault();
+              const b = event.currentTarget.getBoundingClientRect();
+              setAnchor({ id: g.id, x: b.left, y: b.bottom, trigger: event.currentTarget });
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
-              onContext('open-menu', g, { x: e.clientX, y: e.clientY });
+              e.stopPropagation();
+              setAnchor({ id: g.id, x: e.clientX, y: e.clientY, trigger: e.currentTarget });
             }}
             className={cn(
               'group relative flex items-center gap-1.5 rounded-md px-2 h-7 text-[10.5px] font-medium transition-all',
@@ -839,6 +795,8 @@ export function PinnedStrip({ games, selectedId, onSelect, onContext, selectionM
           </button>
         ))}
       </div>
+      {pinned && <GameActions menu={anchor} closeMenu={() => setAnchor(null)} g={pinned}
+        isPinned onContext={action => onContext(action, pinned)} />}
     </div>
   );
 }

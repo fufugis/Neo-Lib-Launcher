@@ -1,4 +1,7 @@
 import React from 'react';
+import { SpecialThemeScene } from './SpecialThemeScene';
+import { isSpecialScene } from '../themes/special-scenes.mjs';
+import { themeEffectsLevel } from '../state/settings-state.mjs';
 import { motion } from 'framer-motion';
 import { stockThemeAssetUrl, customThemeManifest, customThemeAssetUrl } from '../themes/stock-theme-registry.mjs';
 import CustomThemeParticles from './CustomThemeParticles';
@@ -8,21 +11,9 @@ import { softenDesktopArtwork } from '../themes/artwork-presentation.mjs';
 import { LIBRARY_GRAPHIC_PATTERNS } from './library/library-graphics.mjs';
 
 export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {}, game = null, resting = false, eventPulse = null, particlesEnabled = true, loungeMode = false }) {
-  // `synthGridEnabled` and `particlesEnabled` were retired legacy switches.
-  // They could silently hide every modern FX layer after an upgrade, even when
-  // the player selected Low–Max effects. Effects intensity is now the one
-  // reliable master control; Rest Mode remains the only global hard stop.
   if (resting) return null;
-  // Effects Level (0=None, 1=Low, 2=Med, 3=High, 4=Max) — persisted per-theme
-  // in settings.effectsLevelByTheme[theme], so Synthwave can be Max and Modern
-  // can be Low without cross-contamination. Falls back to settings.effectsLevel
-  // (legacy global) then to 2 (Medium) for first-run.
-  const perThemeMap = settings.effectsLevelByTheme || {};
-  const perTheme = perThemeMap[theme];
-  const rawLevel = Number.isFinite(perTheme)
-    ? perTheme
-    : (Number.isFinite(settings.effectsLevel) ? settings.effectsLevel : 2);
-  const level = Math.max(0, Math.min(4, rawLevel));
+  const level = themeEffectsLevel(settings, theme);
+  if (!level) return null;
   const cadence = ['full', 'balanced', 'calm'].includes(settings.motionCadence) ? settings.motionCadence : 'full';
   // Balanced remains fluid; it saves GPU work by reducing the expensive
   // decorative actors instead of turning smooth animation into visible steps.
@@ -40,10 +31,11 @@ export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {},
     { intensity: 2.10, particles: 64, sakura: 88, crimsonBoost: 28, edgeGlow: 1.20, extraLayers: 3 },
   ];
   const lvl = LEVEL_MAP[level];
-  const intensity = ((settings.gridIntensity ?? 100) / 100) * lvl.intensity * cadenceProfile.opacity;
+  const intensity = Math.min(1, ((settings.gridIntensity ?? 100) / 100) * lvl.intensity * cadenceProfile.opacity);
   const particleBaseCount = Math.round(lvl.particles * cadenceProfile.particle);
-  const sakuraCount = particlesEnabled ? Math.round(lvl.sakura * cadenceProfile.sakura) : 0;
-  const edgeGlow = lvl.edgeGlow * cadenceProfile.glow;
+  const sakuraCount = particlesEnabled ? Math.round(Math.min(52, lvl.sakura) * cadenceProfile.sakura) : 0;
+  const bright = ['daybreak', 'mint', 'monochrome', 'synthwave-day'].includes(theme);
+  const edgeGlow = lvl.edgeGlow * cadenceProfile.glow * (bright ? .52 : .84);
   const extraLayerCount = Math.round(lvl.extraLayers * cadenceProfile.extraLayers);
   const showParticles = particlesEnabled && particleBaseCount > 0;
   // Per-game custom backdrop — when settings.perGameBg is on, the currently selected
@@ -73,39 +65,31 @@ export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {},
   // subtle at Med, and unmistakable at Max. This is what makes higher levels
   // feel "alive" — the whole viewport gets rimmed with accent light.
   const edgeGlowLayer = !loungeMode && edgeGlow > 0 ? (
-    <motion.div
+    <div
       key={`edge-${theme}-${level}`}
       aria-hidden
-      className="pointer-events-none fixed inset-0 z-[5]"
-      initial={{ opacity: edgeGlow * 0.6 }}
-      animate={{ opacity: [edgeGlow * 0.55, edgeGlow * 1.0, edgeGlow * 0.55] }}
-      transition={{ duration: 4.5 * motionDurationScale, repeat: Infinity, ease: 'easeInOut' }}
+      className="theme-edge-light pointer-events-none fixed inset-0 z-0"
       style={{
+        '--edge-peak': edgeGlow, '--edge-low': edgeGlow * 0.55,
+        animation: `ambient-edge-glow ${4.5 * motionDurationScale}s ease-in-out infinite`,
         boxShadow: `inset 0 0 ${Math.round(60 + edgeGlow * 120)}px ${Math.round(20 + edgeGlow * 40)}px rgb(var(--accent) / ${(0.15 + edgeGlow * 0.25).toFixed(2)})`,
       }}
     />
   ) : null;
 
-  // Extra floating layers (only at High/Max) — soft radial blobs of accent-2
-  // that drift across the viewport. Cheap on GPU (just background-position
-  // animation), heavy on vibe.
+  // Light stays behind the library. Radial falloff keeps the edges soft without a live blur filter.
   const extraLayersEl = !loungeMode && extraLayerCount > 0 ? (
-    <div aria-hidden className="pointer-events-none fixed inset-0 z-[3]">
+    <div aria-hidden className="theme-ambient-light pointer-events-none fixed inset-0 z-0">
       {Array.from({ length: extraLayerCount }).map((_, i) => (
-        <motion.div
+        <div
           key={`blob-${i}`}
           className="absolute rounded-full visual-motion"
           style={{
             width: 500 + i * 120, height: 500 + i * 120,
-            left: `${20 + i * 25}%`, top: `${10 + i * 30}%`,
+            left: ['76%', '12%', '42%'][i], top: ['-18%', '58%', '36%'][i],
             background: `radial-gradient(circle, rgb(var(--accent${i % 2 === 0 ? '' : '-2'}) / ${(0.10 + edgeGlow * 0.06).toFixed(2)}) 0%, transparent 65%)`,
-            filter: 'blur(40px)',
+            animation: `ambient-glow-drift ${(22 + i * 4) * motionDurationScale}s linear infinite`,
           }}
-          animate={{
-            x: [0, 60, -40, 0],
-            y: [0, -30, 40, 0],
-          }}
-          transition={{ duration: (22 + i * 4) * motionDurationScale, repeat: Infinity, ease: 'linear' }}
         />
       ))}
     </div>
@@ -118,7 +102,7 @@ export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {},
         {gameBgLayer}
         {extraLayersEl}
         <div aria-hidden data-visual-cadence={cadence} className="fx-cadence-layer pointer-events-none fixed inset-0 z-0 overflow-hidden" style={{ opacity: intensity }}>
-          {level > 0 && <ThemeArtwork theme={theme} level={level} cadence={cadence} />}
+          {level > 0 && <ThemeArtwork theme={theme} level={level} cadence={cadence} loungeMode={loungeMode} />}
           <div className="vapor-clouds" />
           <div className="vapor-floor" />
           {showParticles && <Particles count={particleBaseCount} theme={theme} />}
@@ -134,7 +118,7 @@ export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {},
         {gameBgLayer}
         {extraLayersEl}
         <div aria-hidden data-visual-cadence={cadence} className="fx-cadence-layer pointer-events-none fixed inset-0 z-0 overflow-hidden" style={{ opacity: intensity }}>
-          {level > 0 && <ThemeArtwork theme={theme} level={level} cadence={cadence} />}
+          {level > 0 && <ThemeArtwork theme={theme} level={level} cadence={cadence} loungeMode={loungeMode} />}
           <div className="synth-grid" />
           <div className="synth-horizon" />
           <div
@@ -148,12 +132,10 @@ export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {},
     );
   }
   // All other themes get their own subtle ambient backdrop.
-  // v1.2.8 — any theme (including future ones like Gaming/Modern that don't
-  // have a dedicated ambClass) still gets particles + edge glow so the
-  // effects slider is meaningful everywhere.
-  // Special themes (Anime, Magical, Industrial) get amb-* backdrops PLUS extra
-  // shooting-star and sparkle layers on top of the standard particle count.
+  // Themes without their own backdrop class still get particles and edge lighting.
   const ambClass = {
+    'moonlit-arcana': 'amb-arcana',
+    'cosmic-citadel': 'amb-citadel',
     midnight: 'amb-midnight',
     daybreak: 'amb-daybreak',
     ocean:    'amb-ocean',
@@ -169,33 +151,34 @@ export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {},
     'generic-blue': 'amb-generic-blue',
     monochrome: 'amb-monochrome',
   }[theme];
-  const isSpecial = ['anime', 'colorful', 'pro'].includes(theme);
+  const isSpecial = isSpecialScene(theme);
   const customFx = customThemeManifest(theme)?.effects?.stockFx;
   const specialDecorationOpacity = Math.max(0, Math.min(100, Number(settings.specialDecorationOpacity ?? 46))) / 100;
-  // Special themes bump particle count so they always feel "extra"
+  // Reserve some of the old particle budget for lights on the artwork.
   const particleCount = isSpecial
-    ? Math.max(particleBaseCount * 1.5, Math.round(12 * cadenceProfile.particle)) | 0
+    ? Math.round(Math.min(32, particleBaseCount) * (theme === 'anime' ? .55 : 1))
     : (theme === 'crimson' ? particleBaseCount + Math.round(lvl.crimsonBoost * cadenceProfile.particle) : particleBaseCount);
   return (
     <>
+      {gameBgLayer}
       <ThemeCanvasAnimation theme={theme} level={level} cadence={cadence} />
       {extraLayersEl}
       <div aria-hidden data-visual-cadence={cadence} className="fx-cadence-layer pointer-events-none fixed inset-0 z-0 overflow-hidden" style={{ opacity: intensity }}>
-        {ambClass && <div className={ambClass} />}
+        {ambClass && !(loungeMode && isSpecial) && <div className={ambClass} />}
         {level > 0 && <ThemeArtwork theme={theme} level={level} cadence={cadence} loungeMode={loungeMode} />}
         {(isSpecial || theme.startsWith('custom:')) && level > 0 && specialDecorationOpacity > 0 && <SpecialThemeDecoration theme={theme} opacity={specialDecorationOpacity} />}
-        {theme !== 'anime' && level > 0 && <ThemeIllustration theme={theme} level={level} />}
+        {!isSpecial && !loungeMode && <ThemeIllustration theme={theme} level={level} />}
         {theme === 'anime' && sakuraCount > 0 && <Sakura count={sakuraCount} />}
-        {/* Shooting stars — Magical only, only if effects level >= Low */}
-        {particlesEnabled && theme === 'colorful' && level > 0 && (
+        {/* Let the cosmic sky breathe between meteors. */}
+        {particlesEnabled && ['colorful', 'cosmic-citadel'].includes(theme) && (
           <div className="shooting-stars">
-            {Array.from({ length: Math.max(2, level + 1) }).map((_, i) => (
+            {Array.from({ length: theme === 'cosmic-citadel' ? Math.ceil(level / 2) : Math.max(2, level + 1) }).map((_, i) => (
               <span
                 key={i}
                 style={{
-                  top: `${8 + i * 22}%`,
-                  animationDelay: `${i * 1.6}s`,
-                  animationDuration: `${5 + (i % 3)}s`,
+                  top: `${6 + (i * 23) % 54}%`,
+                  animationDelay: `${-i * 4.7}s`,
+                  animationDuration: `${(theme === 'cosmic-citadel' ? 13 + i * 4 : 7 + i * 2) * motionDurationScale}s`,
                 }}
               />
             ))}
@@ -204,7 +187,7 @@ export const BgAmbience = React.memo(function BgAmbience({ theme, settings = {},
         {customThemeManifest(theme)
           ? <>{customFx && level > 0 && <div className="custom-stock-fx absolute inset-0 pointer-events-none">
             {customFx === 'anime' && sakuraCount > 0 && <Sakura count={sakuraCount} />}
-            {particlesEnabled && customFx === 'colorful' && <div className="shooting-stars">{Array.from({ length: Math.max(2, level + 1) }).map((_, i) => <span key={i} style={{ top: `${8 + i * 22}%`, animationDelay: `${i * 1.6}s`, animationDuration: `${5 + (i % 3)}s` }} />)}</div>}
+            {particlesEnabled && customFx === 'colorful' && <div className="shooting-stars">{Array.from({ length: Math.max(2, level + 1) }).map((_, i) => <span key={i} style={{ top: `${6 + (i * 23) % 54}%`, animationDelay: `${i * 1.6}s`, animationDuration: `${5 + (i % 3)}s` }} />)}</div>}
             {showParticles && <Particles count={particleBaseCount} theme={customFx} />}
           </div>}{particlesEnabled && <CustomThemeParticles theme={theme} level={level} cadence={cadence} eventPulse={eventPulse} />}</>
           : showParticles && <Particles count={particleCount} theme={theme} />}
@@ -239,6 +222,9 @@ function ThemeCanvasAnimation({ theme, level, cadence }) {
  * FX level so readability remains the priority.
  */
 function ThemeArtwork({ theme, level = 2, cadence = 'full', loungeMode = false }) {
+  // LoungeLivingBackdrop already paints and frames the stock artwork. A
+  // second, drifting copy blurs detail and leaks through imported pictures.
+  if (loungeMode && !customThemeManifest(theme)) return null;
   const artwork = stockThemeAssetUrl(theme, 'atmosphere');
   if (!artwork) return null;
   const mediaLayer = customThemeManifest(theme)?.layers?.atmosphere;
@@ -246,16 +232,14 @@ function ThemeArtwork({ theme, level = 2, cadence = 'full', loungeMode = false }
   const isVideo = mediaLayer?.type === 'video';
   const softened = softenDesktopArtwork(theme, loungeMode);
   const motionClass = cadence === 'calm' || isGif || isVideo ? '' : 'theme-artwork-drift';
-  // The earlier treatment was too dim to read as actual art beneath glass
-  // panels. This stays below every interaction layer, but is now deliberately
-  // present at normal FX levels instead of behaving like a nearly invisible
-  // colour wash.
-  const opacity = Math.min(0.58, 0.22 + (level * 0.08)) * (customThemeManifest(theme)?.layers?.atmosphere?.opacity ?? 1);
-  return (
+  const special = isSpecialScene(theme);
+  const opacity = special && !softened ? .36 + level * .085
+    : Math.min(0.58, 0.22 + (level * 0.08)) * (mediaLayer?.opacity ?? 1);
+  const pixels = (
     <div
       aria-hidden
       data-desktop-art-softened={softened || undefined}
-      className={`theme-artwork theme-artwork-${theme} ${motionClass}`}
+      className={`theme-artwork theme-artwork-${theme} ${special ? '' : motionClass}`}
       style={{
         opacity: opacity * (softened ? 0.82 : 1),
         backgroundImage: isGif || isVideo ? undefined : `url("${artwork}")`,
@@ -263,9 +247,14 @@ function ThemeArtwork({ theme, level = 2, cadence = 'full', loungeMode = false }
     >{isGif && <ThemeGifMedia key={`${theme}-${mediaLayer.loop}`} animatedUrl={artwork} stillUrl={customThemeAssetUrl(theme, mediaLayer.reducedMotionAsset)} loop={mediaLayer.loop} playbackMs={mediaLayer.playbackMs} forceStill={cadence === 'calm'} className="absolute inset-0 h-full w-full object-cover" />}
       {isVideo && <ThemeVideoMedia animatedUrl={artwork} stillUrl={customThemeAssetUrl(theme, mediaLayer.reducedMotionAsset)} loop={mediaLayer.loop} forceStill={cadence === 'calm'} className="absolute inset-0 h-full w-full object-cover" />}</div>
   );
+  if (!special) return pixels;
+  return <div aria-hidden className={`special-desktop-art ${motionClass}`}>
+    {pixels}
+    <SpecialThemeScene theme={theme} level={level} cadence={cadence} />
+  </div>;
 }
 
-// Small, theme-owned foreground flourishes for the three showpiece modes.
+// Optional illustrated flourishes for themes with a decoration asset.
 // They are decorative background actors only: no event listeners, no polling,
 // and Rest Mode removes the whole ambient layer before they can render.
 function SpecialThemeDecoration({ theme, opacity = 0.46 }) {
@@ -301,10 +290,6 @@ function ThemeIllustration({ theme, level = 2 }) {
     ocean: <><path d="M1022 276c0-122 94-206 190-206s190 84 190 206c0 70-54 110-190 110s-190-40-190-110Z" /><path d="M1090 386c-36 98-22 166 28 244M1160 386c-20 128-8 220 42 306M1238 386c18 116 28 204-10 296M1308 386c38 96 44 178 10 246" /><path d="M0 690c142-86 278-86 420 0s280 86 426 0 290-86 454 0 230 86 300 0" /></>,
     crimson: <><path d="M1210 304c-92-148-246-36-156 84-138-16-150 168-10 158-70 126 110 190 166 66 58 124 238 60 168-66 140 10 128-174-10-158 90-120-64-232-156-84Z" /><path d="M1210 386c-62 36-76 98-46 156M1210 386c70 22 100 82 60 148M1210 386c4 76-28 126-82 156M1134 628c-36 90-106 128-194 152M1288 628c36 90 104 128 194 152" /><path d="M78 788l282-114 92 52 174-168 154 174 204-118 218 162 330-176" /></>,
     mint: <><path d="M244 770c32-232 126-384 286-466M276 620c-102-6-174-54-216-144 112-24 206 22 286 144M410 482c-30-98-2-178 84-242 48 94 18 176-84 242M1356 778c-26-216-114-366-270-450M1334 626c102-10 172-60 206-150-112-18-202 32-272 150M1194 494c28-102-4-180-94-240-44 96-12 176 94 240" /><path d="M440 764c160-102 540-102 712 0" /></>,
-    gaming: <><path d="M72 696h1456M196 696V432h1208v264M344 432l100-160h712l100 160M588 696V540h424v156" /><path d="M682 504c0-74 58-132 130-132s130 58 130 132c0 84-76 136-130 170-54-34-130-86-130-170Z" /></>,
-    modern: <><path d="M1042 736V240h154v496M1218 736V382h128v354M1370 736V172h170v564M92 736V454h244v282M362 736V292h196v444M590 736V510h176v226" /><path d="M54 146h526M54 190h404M1008 112h532M1170 764h370" /></>,
-    colorful: <><path d="M1210 128l42 116 120 4-94 76 32 118-100-62-102 62 34-118-96-76 122-4z" /><path d="M144 716l192-120 178 110 190-220 192 212 194-130 170 150 178-106" /><circle cx="418" cy="214" r="64" /><circle cx="630" cy="330" r="28" /><circle cx="1468" cy="620" r="52" /></>,
-    pro: <><path d="M1030 178h378l118 116v378l-118 116h-378l-118-116V294zM1110 258h218l78 78v294l-78 78h-218l-78-78V336z" /><path d="M0 704h900M0 750h900M100 704l72 46 72-46 72 46 72-46 72 46 72-46 72 46 72-46 72 46 72-46" /></>,
     monochrome: <><path d="M86 160h430v430H86zM168 242h266v266H168zM1080 126h364v364h-364zM1162 208h200v200h-200z" /><circle cx="790" cy="448" r="188" /><circle cx="790" cy="448" r="116" /><path d="M0 730h1600M616 90v720M964 90v720" /></>,
   }[theme];
   if (!art) return null;
@@ -315,57 +300,32 @@ function ThemeIllustration({ theme, level = 2 }) {
   );
 }
 
+// Negative delays distribute the first frame across the whole scene. The
+// phase of each mote stays stable through count changes and game selection.
+function Motes({ count, className, petals = false }) {
+  const items = React.useMemo(() => Array.from({ length: count }, (_, i) => {
+    const spark = className === 'particles particles--pro';
+    const duration = spark ? 4 + i % 7 * .8 : petals ? 12 + i % 6 * 3 : 11 + i % 7 * 2;
+    return {
+      ...(spark ? { left: `${i % 2 === 0 ? 6 + i % 11 : 88 + i % 10}%`, top: `${17 + i % 6 * 11}%` }
+        : className === 'particles particles--synthwave-day'
+        ? { left: 0, top: `${(i * 61.8034) % 86}%` }
+        : { left: `${(3 + i * 61.8034) % 100}%` }),
+      animationDelay: `-${(duration * ((.24 + i * .41421) % 1)).toFixed(2)}s`,
+      animationDuration: `calc(${duration}s * var(--mote-pace, 1))`,
+      scale: .65 + i % 5 * .16,
+      '--sway': `${(i % 2 === 0 ? 1 : -1) * (22 + i % 7 * 7)}px`,
+    };
+  }), [count, petals, className]);
+  return <div className={className}>{items.map((style, i) => <span key={i} style={style} />)}</div>;
+}
+
 function Sakura({ count = 18 }) {
-  const items = React.useMemo(() =>
-    Array.from({ length: count }).map((_, i) => ({
-      left: `${(i * 173) % 100}%`,
-      delay: `${(i * 1.7) % 14}s`,
-      duration: `${10 + (i % 6) * 3}s`,
-      scale: 0.6 + ((i % 5) * 0.18),
-    })),
-  [count]);
-  return (
-    <div className="sakura">
-      {items.map((p, i) => (
-        <span
-          key={i}
-          style={{
-            left: p.left,
-            animationDelay: p.delay,
-            animationDuration: p.duration,
-            transform: `scale(${p.scale})`,
-          }}
-        />
-      ))}
-    </div>
-  );
+  return <Motes className="sakura" count={count} petals />;
 }
 
 function Particles({ count = 10, theme = 'synthwave' }) {
-  // Pre-compute deterministic positions so they don't jump on re-render
-  const items = React.useMemo(() => {
-    return Array.from({ length: count }).map((_, i) => ({
-      left: `${(i * 173) % 100}%`,
-      delay: `${(i * 1.37) % 12}s`,
-      duration: `${10 + (i % 5) * 2}s`,
-      scale: 0.6 + ((i % 5) * 0.15),
-    }));
-  }, [count]);
-  return (
-    <div className={`particles particles--${theme}`}>
-      {items.map((p, i) => (
-        <span
-          key={i}
-          style={{
-            left: p.left,
-            animationDelay: p.delay,
-            animationDuration: p.duration,
-            transform: `scale(${p.scale})`,
-          }}
-        />
-      ))}
-    </div>
-  );
+  return <Motes className={`particles particles--${theme}`} count={count} />;
 }
 
 

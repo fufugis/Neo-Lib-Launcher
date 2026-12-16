@@ -9,8 +9,8 @@ app.whenReady().then(async()=>{
  import GameArtwork from './src/components/GameArtwork.jsx';import LoungeCover from './src/components/lounge/LoungeCover.jsx';
  const root=createRoot(document.getElementById('root'));
  window.lookups=[];window.api={steamArtwork:async ids=>{window.lookups.push(ids);return ids.map(appid=>({appid,icon:'https://images.test/'+appid+'/square.svg',portraitImage:'https://images.test/'+appid+'/portrait.svg'}))}};
- window.show=(mode)=>{
- const game={id:mode,name:'Steam game',appid:mode==='offline'?'400':'620',icon:'https://images.test/banner.svg',coverUrl:'https://images.test/banner.svg',...(mode==='custom'?{artworkSources:{icon:'Player selected',cover:'Player selected'}}:{})};
+ window.show=(mode, appid)=>{
+ const game={id:mode,name:'Steam game',appid:appid||(mode==='offline'?'400':'620'),icon:'https://images.test/banner.svg',coverUrl:'https://images.test/banner.svg',...(mode==='custom'?{artworkSources:{icon:'Player selected',cover:'Player selected'}}:{})};
  window.original=JSON.stringify(game);
  flushSync(()=>root.render(<><div id="icon"><GameArtwork key={mode+'icon'} game={game} role="icon" loading="eager"/></div><div id="cover"><GameArtwork key={mode+'cover'} game={game} role="cover" loading="eager"/></div><div id="lounge"><LoungeCover key={mode} game={game}/></div></>));
  window.record=game;
@@ -39,6 +39,12 @@ app.whenReady().then(async()=>{
  assert((await image('icon')).src.endsWith('/banner.svg'),'Banner remains last-resort artwork when square sources fail');
  assert((await image('cover')).src.endsWith('/banner.svg'),'Banner remains last-resort artwork when portrait sources fail');
  assert.equal((await image('cover')).visible,'visible');
+ // Switch from one game to another before the bridge batching window opens.
+ await run("window.lookups=[];window.show('transient','701');window.show('final','702');void 0");
+ await settle();
+ assert.deepEqual(await run('window.lookups'),[['702']],'unmounted rows release unused lookups');
+ assert((await image('icon')).src.endsWith('/702/square.svg'));
+ assert((await image('cover')).src.endsWith('/702/portrait.svg'));
  console.log('PASS: actual Steam Library/Wall artwork component and Lounge prefer square/portrait assets, batch duplicate consumers, preserve custom choices and recover to banner on official-image failure without changing saved fields.');
  win.destroy();app.quit();
 }).catch(error=>{console.error(error);app.exit(1)});

@@ -3,9 +3,11 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Sparkles, X } from 'lucide-react';
 import { sendChangelogReaction } from './FeedbackModal';
 import { UPCOMING_CHANGELOG } from './changelog/upcoming-changelog.mjs';
-import { recentReleaseNotes, releaseVersion } from './changelog/release-history-model.mjs';
+import { recentReleaseNotes, releaseSections, releaseVersion } from './changelog/release-history-model.mjs';
 import ChangelogReleaseNotes from './changelog/ChangelogReleaseNotes';
 export { CHANGELOG } from './changelog/changelog-content.mjs';
+
+const hasUpcoming = releaseSections(UPCOMING_CHANGELOG).length > 0;
 
 // Browsing does not acknowledge an update; only the caller's close action does.
 export default function ChangelogModal({ open, currentVersion, onClose, theme }) {
@@ -79,10 +81,10 @@ export default function ChangelogModal({ open, currentVersion, onClose, theme })
                     </button>
                   ))}
                 </div>
-                <button className="patch-history-choice patch-history-upcoming" aria-pressed={entry?.unreleased === true}
+                {hasUpcoming && <button className="patch-history-choice patch-history-upcoming" aria-pressed={entry?.unreleased === true}
                   onClick={() => setSelectedVersion('upcoming')} data-testid="changelog-upcoming">
                   <span className="font-bold">Upcoming</span><span className="text-xs opacity-80">Not released yet</span>
-                </button>
+                </button>}
               </nav>
               <div ref={body} id={panelId} role={entry?.unreleased ? 'region' : 'tabpanel'}
                 aria-label={entry?.unreleased ? 'Upcoming additions' : `Version ${entry?.version} notes`}

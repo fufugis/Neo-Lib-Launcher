@@ -12,7 +12,7 @@ import { gameArtworkCandidates, generatedGameArtwork } from '../lib/artwork-fall
 import PreviewHeroTitle from './preview/PreviewHeroTitle';
 import { installSizePatch, savedStorageSnapshot } from '../state/install-size-state.mjs';
 import { LatestNewsPill, ManagedToolSetup, SteamManifestLine, UpdateAvailablePill } from './preview/PreviewStatusCards';
-import { DEFAULT_HERO_FILTER, heroImageFilter } from './preview/hero-treatment-model.mjs';
+import { DEFAULT_HERO_FILTER, heroImageFilter, artworkLight } from './preview/hero-treatment-model.mjs';
 import { libraryHeroArtworkOptions, libraryHeroCandidates, libraryHeroFocalPoint, libraryHeroMediaKind, libraryHeroMotion, libraryHeroMotionStyle, libraryHeroWidth } from './preview/library-hero-artwork.mjs';
 
 /**
@@ -61,12 +61,14 @@ function GameDetailContent({
     query.addEventListener?.('change', update);
     return () => query.removeEventListener?.('change', update);
   }, []);
+  const effectsOn = (settings.effectsLevelByTheme?.[settings.theme] ?? settings.effectsLevel ?? 2) > 0;
+  const motionOn = effectsOn && !prefersReducedMotion;
   React.useEffect(() => {
     const video = heroVideoRef.current;
     if (!video) return;
-    if (prefersReducedMotion) video.pause();
+    if (!motionOn) video.pause();
     else video.play().catch(() => {});
-  }, [bg, prefersReducedMotion]);
+  }, [bg, motionOn]);
   React.useEffect(() => { setHeroIndex(0); setHeroDimensions(null); }, [game?.id, heroCandidates[0]]);
   // Hero parallax — subtle 3D tilt as mouse moves over the hero. CSS-only, no rerenders.
   const heroRef = React.useRef(null);
@@ -74,14 +76,18 @@ function GameDetailContent({
   // too dark to read text against, apply a CSS brightness/contrast lift on the
   // <img> AND a darker scrim on top. Avoids the "Cyberpunk poster" problem
   // where a near-black banner makes the title invisible.
-  const [heroFilter, setHeroFilter] = React.useState(DEFAULT_HERO_FILTER);
-  React.useEffect(() => setHeroFilter(DEFAULT_HERO_FILTER), [bg]);
+  const [treatment, setTreatment] = React.useState(null);
+  const current = treatment?.src === bg ? treatment : null;
+  const heroFilter = current?.filter || DEFAULT_HERO_FILTER;
+  const lighting = effectsOn && settings.artworkLighting !== false && current?.lighting;
   const onHeroLoad = React.useCallback((e) => {
     const img = e.currentTarget;
     const width = img.naturalWidth || img.videoWidth;
     const height = img.naturalHeight || img.videoHeight;
     if (!width || !height) return;
-    setHeroDimensions({ src: img.getAttribute('src'), width, height });
+    const src = img.getAttribute('src');
+    setHeroDimensions({ src, width, height });
+    if (img.tagName === 'VIDEO' && img.readyState < 2) return;
     try {
       const cv = document.createElement('canvas');
       const W = (cv.width = 16);
@@ -101,8 +107,8 @@ function GameDetailContent({
       }
       const avg = sum / (W * H); // 0..255
       const saturation = saturationSum / (W * H); // 0..1
-      setHeroFilter(heroImageFilter({ luminance: avg, saturation }));
-    } catch { setHeroFilter(DEFAULT_HERO_FILTER); /* CORS or tainted canvas: use safe recovery. */ }
+      setTreatment({ src, filter: heroImageFilter({ luminance: avg, saturation }), lighting: artworkLight(d, W) });
+    } catch { setTreatment(null); /* CORS or tainted canvas: use safe recovery. */ }
   }, []);
   const onHeroMove = React.useCallback((e) => {
     const el = heroRef.current;
@@ -124,6 +130,7 @@ function GameDetailContent({
     el.style.setProperty('--hero-tx', '0px');
     el.style.setProperty('--hero-ty', '0px');
   }, []);
+  React.useEffect(() => { if (!motionOn) onHeroLeave(); }, [motionOn, onHeroLeave]);
   if (!game) return <EmptyState />;
   const measuredWidth = heroDimensions && bg && heroDimensions.src === bg ? heroDimensions.width : 0;
   const isHeroVideo = libraryHeroMediaKind(bg) === 'video';
@@ -133,7 +140,7 @@ function GameDetailContent({
         data-preview-hero
         ref={heroRef}
         className="relative isolate shrink-0"
-        onMouseMove={onHeroMove}
+        onMouseMove={motionOn ? onHeroMove : undefined}
         onMouseLeave={onHeroLeave}
         style={{ perspective: '1200px' }}
       >
@@ -141,16 +148,16 @@ function GameDetailContent({
         {bg ? (
           <>
             {compactWidth && <div className="pointer-events-none absolute inset-0 overflow-hidden bg-[rgb(var(--surface))]" aria-hidden="true"><img src={bg} alt="" className="h-full w-full scale-110 object-cover opacity-40 blur-2xl" /></div>}
-            <div className={`library-hero-motion-layer pointer-events-none absolute inset-0 ${heroMotion > 0 && !prefersReducedMotion ? 'library-hero-alive' : ''}`} style={libraryHeroMotionStyle(game.id, heroMotion)} aria-hidden="true">
+            <div className={`library-hero-motion-layer pointer-events-none absolute inset-0 ${heroMotion > 0 && motionOn ? 'library-hero-alive' : ''}`} style={libraryHeroMotionStyle(game.id, heroMotion)} aria-hidden="true">
               {isHeroVideo ? <motion.video
                 key={bg}
                 ref={heroVideoRef}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: measuredWidth ? 1 : 0 }}
-                transition={{ duration: 0.35, ease: 'easeOut' }}
+                transition={{ duration: motionOn ? 0.24 : 0, ease: 'easeOut' }}
                 src={bg}
                 muted
-                autoPlay={!prefersReducedMotion}
+                autoPlay={motionOn}
                 loop
                 playsInline
                 preload="metadata"
@@ -163,7 +170,7 @@ function GameDetailContent({
                 key={bg}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: measuredWidth ? 1 : 0 }}
-                transition={{ duration: 0.35, ease: 'easeOut' }}
+                transition={{ duration: motionOn ? 0.24 : 0, ease: 'easeOut' }}
                 src={bg}
                 alt=""
                 crossOrigin="anonymous"
@@ -205,11 +212,11 @@ function GameDetailContent({
           style={{ background: 'linear-gradient(to bottom, transparent 0%, rgb(var(--surface)/0.18) 58%, rgb(var(--surface)/0.64) 100%)' }}
         />
         {/* Accent glow corner */}
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_bottom_left,rgb(var(--accent)/0.10),transparent_48%)]" />
+        <div className="pointer-events-none absolute inset-0 detail-light" />
         {settings.scanlinesEnabled !== false && <div className="scanlines pointer-events-none absolute inset-0 opacity-[0.12]" />}
 
         {/* Hero text block */}
-        <PreviewHeroTitle game={game} onUpdateGame={onUpdateGame} installSize={installSize} measuringSize={measuringSize} onMeasureSize={measureInstallSize} />
+        <PreviewHeroTitle motionOn={motionOn} game={game} onUpdateGame={onUpdateGame} installSize={installSize} measuringSize={measuringSize} onMeasureSize={measureInstallSize} />
 
         {/* Action bar — sits over backdrop, glass blur */}
         <PreviewActionBar
@@ -237,13 +244,15 @@ notices: <><ManagedToolSetup game={game} onLocate={onLocateManagedTool} onInstal
     description: <GameStory game={game} profile={game.genreProfile} />,
     media: <GameMediaGallery game={game} />,
     history: <GameNewsHistory game={game} history={history} onUpdateGame={onUpdateGame} />,
-    source: <><div className="rounded-xl border border-[rgb(var(--border)/0.56)] bg-[rgb(var(--surface)/0.30)] px-3 py-2.5 text-[10.5px] text-muted/75 break-all font-mono">
+    source: <><div className="preview-source text-[11px] text-muted break-all font-mono">
       {game.exePath}
       {game.appid && <span className="block mt-0.5">Steam App ID · {game.appid}</span>}
       {game.source && <span className="block mt-0.5">Source · {game.source}</span>}
     </div><SteamManifestLine game={game} /></>,
   };
-  return <motion.div key={game.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.28 }} className="relative flex h-full flex-1 flex-col overflow-hidden">
+  return <motion.div key={game.id} initial={motionOn ? { opacity: 0 } : false} animate={{ opacity: 1 }} transition={{ duration: motionOn ? 0.18 : 0 }}
+    data-artwork-light={lighting ? 'on' : undefined} style={lighting || undefined}
+    className="game-detail relative flex h-full flex-1 flex-col overflow-hidden">
     <PreviewPageLayout blocks={blocks} savedLayout={settings.previewLayout} onLayoutChange={onPreviewLayoutChange} />
   </motion.div>;
 }

@@ -32,10 +32,17 @@ import { hydrateNavigation, preferredLibraryGame, preferredTool } from './state/
 import { hydrateSettings, visualState } from './state/settings-state.mjs';
 import { EMPTY_REFRESH_QUEUE } from './state/metadata-refresh-state.mjs';
 import { applyPlaytimeImport } from './state/playtime-state.mjs';
+import { metadataIdentity, usableMetadata } from './lib/metadata-identity.mjs';
+import { gameWatchRows, registerGameWatch } from './state/game-watch-model.mjs';
+import { useGameNews } from './hooks/use-game-news.mjs';
+import { useLaunchSequence } from './components/LaunchSequence';
+import useSessionRecaps from './components/mascot/useSessionRecaps.mjs';
 import useGameSessionEvents from './hooks/use-game-session-events.mjs';
 import { isRomGame, gameLaunchContext, statisticsGames } from './lib/emulator-profile-model.mjs';
 import { getRendererApi } from './services/renderer-api.mjs';
+import { readStartupDocuments } from './services/startup-documents.mjs';
 import { useRendererStore } from './state/use-renderer-store.mjs';
+import { usePageHidden } from './state/use-page-hidden.mjs';
 import { useIdlePowerSaver } from './state/use-idle-power-saver.mjs';
 import { useUsageReporting } from './state/use-usage-reporting.mjs';
 import { withGpuSetupTools, withRecommendedGraphicsTools } from './state/tool-bootstrap-state.mjs';
@@ -61,7 +68,7 @@ import { journeyStatusAfterFirstLaunch } from './lib/game-journey-model.mjs';
 import { externalRootForGame, normalizeExternalLibraryRoots } from './lib/externalLibraryRoots.mjs';
 import { applyStockThemePalette, stockThemeAssetUrl, customThemeCanvas, preloadSidebarArtwork } from './themes/stock-theme-registry.mjs';
 import { useCustomThemes } from './themes/use-custom-themes';
-const APP_VERSION = '1.8.12';
+const APP_VERSION = '1.8.13';
 import { uid, guessNameFromPath, hashPin, formatPlaytime } from './lib/utils';
 import { normalizeGenreProfile, GENRE_TAXONOMY_VERSION } from './lib/genreTaxonomy';
 import { setSoundPack } from './lib/sound';
@@ -73,8 +80,8 @@ const {
   categories: DEMO_CATEGORIES,
   tools: DEMO_TOOLS,
   toolCategories: DEMO_TOOL_CATEGORIES,
-} = createDemoLibrary(hashPin);
-export default function App() {
+} = isElectron ? {} : createDemoLibrary(hashPin);
+export default function App({ takeStartupRead } = {}) {
   const [startupReady, setStartupReady] = React.useState(false);
   const {
     library, setLibrary, settings, setSettings,
@@ -107,10 +114,12 @@ export default function App() {
   }, []);
   const [ratingPromptGame, setRatingPromptGame] = React.useState(null);
   const [managedToolInstallId, setManagedToolInstallId] = React.useState('');
-  const automaticGameRestActive = !!runningGame && (
-    settings.gameRestMode !== false
-    || (runningGame.source === 'external' && externalRestOverride)
-  );
+  const automaticGameRestActive = Boolean(((runningGame || externalRunningGame) && settings.gameRestMode !== false) || (externalRunningGame && externalRestOverride));
+  const currentPlayingGame = React.useMemo(() => {
+    const active = runningGame || externalRunningGame;
+    return active ? visibleUnlockedGames(library.games, library.categories, unlockedCategories)
+      .find(game => !isLibraryTool(game) && game.id === active.id) || null : null;
+  }, [runningGame,externalRunningGame,library.games,library.categories,unlockedCategories]);
   // Everything that is non-essential already observes this one flag: effects,
   // sounds, mascot activity, launcher discovery, news, deals and health
   // polling all sleep together.
@@ -119,20 +128,22 @@ export default function App() {
   const idlePowerSaving = useIdlePowerSaver({ nativeApi, enabled: settings.idlePowerSavingEnabled !== false,
     gameRunning: Boolean(runningGame || externalRunningGame), blocked: gameRestActive });
   // Soft idle pauses expensive visuals/work, NOT notifications, voice or input.
+  const pageHidden = usePageHidden();
   const visualRestActive = gameRestActive || idlePowerSaving;
-  const lounge = useNeoLounge(nativeApi, Boolean(runningGame));
+  const lounge = useNeoLounge(nativeApi, Boolean(runningGame || externalRunningGame));
   const restReason = trayRestActive
     ? 'NEO-LIB is resting in the background until you reopen it.'
     : manualRestActive
       ? 'Manual Rest Mode is active until you choose Wake up.'
-      : runningGame?.name
-        ? `${runningGame.name} is running · background work paused.`
+      : currentPlayingGame?.name
+        ? `${currentPlayingGame.name} is running · background work paused.`
         : 'A tracked game is running · background work paused.';
   const [search, setSearch] = React.useState('');
   const [showAdd, setShowAdd] = React.useState(false);
   const [toolMetadataTarget, setToolMetadataTarget] = React.useState(null);
   const [showWizard, setShowWizard] = React.useState(false);
   const [showSettings, setShowSettings] = React.useState(false);
+  const [sidebarTweaksOpen, setSidebarTweaksOpen] = React.useState(false);
   const [themeStudioOpen, setThemeStudioOpen] = React.useState(false);
   const { installedCustomThemes, refreshCustomThemes } = useCustomThemes(nativeApi);
   const [mascotCenterOpen, setMascotCenterOpen] = React.useState(false);
@@ -144,6 +155,13 @@ export default function App() {
   const [pinThen, setPinThen] = React.useState(null);
   const [fetching, setFetching] = React.useState(false);
   const [toast, setToast] = React.useState(null);
+  const toastTimer = React.useRef(null);
+  const notify = React.useCallback(msg => {
+    clearTimeout(toastTimer.current);
+    setToast(msg);
+    toastTimer.current = setTimeout(() => setToast(null), 2500);
+  }, []);
+  React.useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   // Generic prompt modal (replaces window.prompt which Electron disables by default)
   const [promptCfg, setPromptCfg] = React.useState({ open: false });
@@ -170,6 +188,7 @@ export default function App() {
     setSoundPack(gameRestActive || settings.soundsEnabled === false ? 'none' : (settings.soundPack || 'synthwave'));
   }, [gameRestActive, settings.soundsEnabled, settings.soundPack]);
 
+  const [startupAttempt, setStartupAttempt] = React.useState(0);
   const [startupError, setStartupError] = React.useState('');
 
   /* --- Tutorial state (first-time popup) --- */
@@ -300,6 +319,7 @@ export default function App() {
     const askLater = settings.launcherAskLater || {};
     const tick = async () => {
       try {
+        if (document.visibilityState === 'hidden') return;
         const status = await nativeApi.detectLaunchers();
         if (cancelled) return;
         // Detection only offers the confirmation-first Wizard. It never scans,
@@ -341,44 +361,41 @@ export default function App() {
       });
     });
 
-  /* --- Load on mount --- */
   React.useEffect(() => {
+    let cancelled = false, warmup;
     (async () => {
       if (isElectron) {
-        const [lib, s] = await Promise.all([nativeApi.loadLibrary(), nativeApi.loadSettings().then(saved => { preloadSidebarArtwork(saved?.theme); return saved; })]);
-        // Rating System v2 deliberately starts everyone fresh. Earlier whole-
-        // star ratings are not comparable to the new precise fractional scale,
-        // so clear them exactly once rather than quietly reinterpreting them.
+        const [lib, s] = await (takeStartupRead ? takeStartupRead() : readStartupDocuments(nativeApi));
+        if (cancelled) return;
+        preloadSidebarArtwork(s?.theme);
+        // Failed native reads must never trigger a first-run migration or save.
+        if (!lib || !s || Array.isArray(lib) || Array.isArray(s) || typeof lib !== 'object' || typeof s !== 'object') throw new Error('Saved data unavailable');
         const resetRatings = Number(s.ratingSystemVersion || 0) < 2;
         const loadedLibrary = hydrateLibrary(lib, {
           now: Date.now(), resetRatings, normalizeGenres: normalizeGenreProfile,
           taxonomyVersion: GENRE_TAXONOMY_VERSION,
         });
         const addGraphicsSuggestions = Number(s.graphicsSuggestionsVersion || 0) < 1;
-        const initialLibrary = addGraphicsSuggestions ? withRecommendedGraphicsTools(loadedLibrary) : loadedLibrary; setLibrary(initialLibrary);
-        // Home stays the default landing screen while last safe selections are
-        // restored behind it for seamless Home/Library/Wall navigation.
+        const initialLibrary = addGraphicsSuggestions ? withRecommendedGraphicsTools(loadedLibrary) : loadedLibrary;
         const cleanSettings = hydrateSettings(s, { resetRatings });
         if (addGraphicsSuggestions) cleanSettings.graphicsSuggestionsVersion = 1;
         const restoredNavigation = hydrateNavigation(cleanSettings, initialLibrary);
+        // Finish one-time writes before a GPU callback or game checkpoint can race them.
+        if (resetRatings || addGraphicsSuggestions) {
+          await Promise.all([saveLibraryWithFeedback(initialLibrary), saveSettingsWithFeedback(cleanSettings)]);
+          if (cancelled) return;
+        }
+        setLibrary(initialLibrary);
+        setFirstRunFlow(firstRunState(cleanSettings, loadedLibrary, APP_VERSION));
         setSettings(cleanSettings);
         setSelectedId(restoredNavigation.selectedGameId);
         setSelectedToolId(restoredNavigation.selectedToolId);
         setStartupReady(true);
 
-        // First desktop run: read only the ordinary Windows adapter list, then
-        // add managed GPU-Z / CPU-Z and a genuine vendor control-centre shortcut
-        // when one exists. This never installs drivers or changes GPU settings.
         if (!s.gpuSetupVersion) {
           nativeApi.detectGpuSetup?.().then((setup) => {
-            if (!setup?.ok) return;
-            setLibrary((current) => {
-              const next = withGpuSetupTools(current, setup);
-              // First hydration normally skips its auto-save. Persist this
-              // one-time hardware setup directly so a fast GPU query cannot
-              // race the initial effect and lose the new Tools shortcuts.
-              return next;
-            });
+            if (cancelled || !setup?.ok) return;
+            setLibrary(current => withGpuSetupTools(current, setup));
             const gpuSettings = {
               gpuSetupVersion: 1,
               detectedGpu: {
@@ -390,47 +407,11 @@ export default function App() {
           }).catch(() => {});
         }
 
-        // The normal persistence effect skips its first hydration write. Save
-        // this intentional migration directly so ratings cannot reappear on a
-        // subsequent boot if the user closes NEO-LIB immediately.
-        if (resetRatings || addGraphicsSuggestions) {
-          await Promise.all([
-            saveLibraryWithFeedback(initialLibrary),
-            saveSettingsWithFeedback(cleanSettings),
-          ]);
-        }
-
-        setFirstRunFlow(firstRunState(cleanSettings, loadedLibrary, APP_VERSION));
-        // Keep selection empty at startup so Home is never obscured by a game.
-
-        // Warm the read-only update evidence cache only after the complete
-        // boot/intro window has settled. Local executable resource inspection
-        // is separately quarantined in the main process as defence in depth.
-        // The main process uses a bounded, rate-limited queue; this never
-        // changes launchers or downloads files, and makes a later preview
-        // update alert fast even when Home has not been opened.
-        window.setTimeout(() => {
-          nativeApi.scanGameUpdates?.({ games: loadedLibrary.games.map(({ id, name, appid, launcher, source, steamOwned, installedVersion, updateWatchUrl, website, exePath }) => ({ id, name, appid, launcher, source, steamOwned, installedVersion, updateWatchUrl, website, exePath })) }).then(recordUpdateLedger).catch(() => {});
+        // Warm read-only evidence after the intro, once per successful boot.
+        warmup = window.setTimeout(() => {
+          nativeApi.scanGameUpdates?.({ games: loadedLibrary.games.map(({ id, name, appid, launcher, source, steamOwned, installedVersion, updateWatchUrl, website, exePath }) => ({ id, name, appid, launcher, source, steamOwned, installedVersion, updateWatchUrl, website, exePath })) }).then(result => { if (!cancelled) recordUpdateLedger(result); }).catch(() => {});
         }, 35_000);
 
-        nativeApi.onExternalGameState?.(({ active, gameId, name }) => {
-          if (active) {
-            const game = { id: gameId, name: name || 'External game', source: 'external' };
-            setExternalRunningGame(game);
-            setExternalRestOverride(true);
-            setRunningGame(game);
-            showMajorMascotNotice({
-              key: `external-rest-${game.id}-${Date.now()}`,
-              kind: 'external-rest',
-              title: `${game.name} was detected`,
-              body: `It is running outside NEO-LIB, so I automatically put the launcher into Rest Mode. Automatic playtime tracking continues while background effects and non-essential checks pause. NEO-LIB will wake again when the game closes.`,
-            });
-            return;
-          }
-          setExternalRunningGame(null);
-          setExternalRestOverride(false);
-          setRunningGame((current) => current?.source === 'external' ? null : current);
-        });
       } else {
         setLibrary({
           games: DEMO_GAMES,
@@ -451,8 +432,13 @@ export default function App() {
         setFirstRunFlow(firstRunState(firstRunSettings, {}, APP_VERSION));
         setStartupReady(true);
       }
-    })().catch(error => { console.error('NEO-LIB startup hydration failed', error); setStartupError('Could not load your saved library and settings. Close and reopen NEO-LIB; your saved data has not been replaced.'); });
-  }, []);
+    })().catch(error => {
+      if (cancelled) return;
+      console.error('NEO-LIB startup hydration failed', error);
+      setStartupError('Could not load your Library and settings. Check that the drive is available, then try again.');
+    });
+    return () => { cancelled = true; clearTimeout(warmup); };
+  }, [startupAttempt, takeStartupRead]);
 
   React.useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme?.startsWith('custom:') ? 'custom' : settings.theme || 'synthwave');
@@ -477,21 +463,36 @@ export default function App() {
     else window.open(url, '_blank');
   };
 
-  // Known library games started through Steam, Battle.net, Epic, or another
-  // client are watched via an ordinary path-only Windows process check. The
-  // check provides an explicit low-usage offer; an idle launcher never counts.
+  // Subscribe before the first watch request. A renderer reload also receives
+  // the last confirmed running game without starting another native session.
   React.useEffect(() => {
-    if (!isElectron || !nativeApi?.watchExternalGames) return undefined;
-    const games = statisticsGames(library.games || [], false, settings.retroProfiles || []).filter(game => !isRomGame(game)).map(({ id, name, exePath, installDir, installdir, launcher, playtime, trackingMethod, playtimeResetAt }) => ({ id, name, exePath, installDir: installDir || installdir || '', launcher, playtime: Math.max(0, Number(playtime) || 0), trackingEnabled: trackingMethod !== 'manual', playtimeResetAt: Number(playtimeResetAt) || 0 }));
-    nativeApi.watchExternalGames({ games }).catch(() => {});
-    return undefined;
-  }, [library.games, settings.retroProfiles]);
+    if (!isElectron || !startupReady || !nativeApi?.onExternalGameState) return;
+    return nativeApi.onExternalGameState(({ active, gameId, name }) => {
+      if (active) {
+        const game = { id: gameId, name: name || 'External game', source: 'external' };
+        setExternalRunningGame(game);
+        setExternalRestOverride(false);
+        if (settings.gameRestMode === false) return;
+        showMajorMascotNotice({
+          key: 'external-rest-' + game.id + '-' + Date.now(), kind: 'external-rest',
+          title: 'Game detected',
+          body: 'NEO-LIB is resting while you play. Automatic tracking stays on for games that use it. Background effects resume when you finish.',
+        });
+      } else {
+        setExternalRunningGame(null);
+        setExternalRestOverride(false);
+        setRunningGame(current => current?.source === 'external' ? null : current);
+      }
+    });
+  }, [startupReady, showMajorMascotNotice, settings.gameRestMode]);
 
-  const notify = (msg) => {
-    setToast(msg);
-    clearTimeout(notify._t);
-    notify._t = setTimeout(() => setToast(null), 2500);
-  };
+  React.useEffect(() => {
+    if (!isElectron || !startupReady || !nativeApi?.watchExternalGames) return;
+    const safeNames = new Set(visibleUnlockedGames(library.games, library.categories, unlockedCategories).map(game => game.id));
+    const games = gameWatchRows(statisticsGames(library.games || [], false, settings.retroProfiles || []).filter(game => !isRomGame(game)))
+      .map(game => safeNames.has(game.id) ? game : { ...game, name: 'Private game' });
+    return registerGameWatch(nativeApi, games, notify);
+  }, [startupReady, library.games, library.categories, unlockedCategories, settings.retroProfiles, notify]);
 
   const toggleManualRest = React.useCallback(() => {
     setManualRestActive((active) => {
@@ -584,42 +585,9 @@ export default function App() {
     setSelectedId(null);
   }, [library.games, library.categories, library.tools, unlockedCategories, updateSetting]);
 
-  // Background poll for unseen news — count items newer than settings.newsLastSeenAt.
-  // Runs every 10 min while the app is open. Silent failure if not in Electron.
-  const [unseenNewsCount, setUnseenNewsCount] = React.useState(0);
-  React.useEffect(() => {
-    if (gameRestActive || typeof window === 'undefined' || !nativeApi?.fetchAllNews) return undefined;
-    let cancelled = false;
-    const check = async () => {
-      // Every named library game is news-eligible. Steam/GOG/itch keep their
-      // direct feeds, while other launchers and local titles use the bounded
-      // public-source fallback in the desktop process.
-      const games = (library.games || []).filter((g) => g && String(g.name || '').trim());
-      if (!games.length) { setUnseenNewsCount(0); return; }
-      try {
-        const res = await nativeApi.fetchAllNews({
-          games: games.map((g) => ({ id: g.id, appid: g.appid, name: g.name, website: g.website, source: g.source, launcher: g.launcher, gogId: g.gogId })),
-          days: 14,
-          force: false,
-        });
-        if (cancelled) return;
-        const items = res?.items || [];
-        const seenAt = Number(settings.newsLastSeenAt || 0);
-        const unseen = items.filter((it) => Number(it.date || 0) > seenAt).length;
-        setUnseenNewsCount(unseen);
-      } catch { /* ignore */ }
-    };
-    check();
-    const iv = setInterval(check, 10 * 60 * 1000);
-    return () => { cancelled = true; clearInterval(iv); };
-  }, [gameRestActive, library.games, settings.newsLastSeenAt]);
-
-  // v1.4.0 — Watched games news alert.
-  // For games that are either pinned (favorited) OR rated 5⭐, poll once per
-  // hour and pop a center-screen popup with chime if any news items are newer
-  // than `settings.newsAlertLastAt`. State is persisted so we don't re-fire
-  // for the same batch.
-  const [newsAlert, setNewsAlert] = React.useState(null);
+  const { unseenNewsCount, newsAlert, setNewsAlert } = useGameNews({
+    games: library.games, settings, nativeApi, resting: gameRestActive, updateSetting,
+  });
   const [feedbackOpen, setFeedbackOpen] = React.useState(false);
   const [feedbackInitialMode, setFeedbackInitialMode] = React.useState('feedback');
   const openFeedback = React.useCallback((m = 'feedback') => {
@@ -659,50 +627,6 @@ export default function App() {
     setImportPreview((p) => ({ ...p, open: false }));
     notify(`Applied ${patches.filter((p) => p.playtime !== undefined).length} playtime change(s).`);
   }, []);
-  React.useEffect(() => {
-    if (gameRestActive || typeof window === 'undefined' || !nativeApi?.fetchAllNews) return undefined;
-    let cancelled = false;
-    const pinnedSet = new Set(settings.pinnedGameIds || []);
-    const watched = (library.games || []).filter((g) =>
-      g && String(g.name || '').trim() && (pinnedSet.has(g.id) || Number(g.rating) === 5)
-    );
-    const check = async () => {
-      if (!watched.length) return;
-      try {
-        const res = await nativeApi.fetchAllNews({
-          games: watched.map((g) => ({ id: g.id, appid: g.appid, name: g.name, website: g.website, source: g.source, launcher: g.launcher, gogId: g.gogId })),
-          days: 3,
-          force: false,
-        });
-        if (cancelled) return;
-        const items = res?.items || [];
-        const lastAt = Number(settings.newsAlertLastAt || Date.now() - 60 * 60 * 1000);
-        const fresh = items
-          .filter((it) => Number(it.date || 0) > lastAt)
-          .sort((a, b) => Number(b.date || 0) - Number(a.date || 0));
-        if (fresh.length) {
-          const it = fresh[0];
-          const game = watched.find((g) => g.id === it.gameId) || {};
-          setNewsAlert({
-            id: `${it.gameId}-${it.date}`,
-            gameId: it.gameId,
-            gameName: game.name || it.gameName || 'Watched game',
-            source: it.source || 'update',
-            title: it.title || 'New update',
-            snippet: it.snippet || it.contents || '',
-            url: it.url,
-            timeLabel: 'just now',
-          });
-          updateSetting({ newsAlertLastAt: Date.now() });
-        }
-      } catch { /* ignore */ }
-    };
-    // First check happens ~30s after mount so the app finishes boot animations
-    const first = setTimeout(check, 30_000);
-    const iv = setInterval(check, 60 * 60 * 1000); // hourly
-    return () => { cancelled = true; clearTimeout(first); clearInterval(iv); };
-  }, [gameRestActive, library.games, settings.pinnedGameIds, settings.newsAlertLastAt]);
-
 
   /* --- Helpers --- */
   // Fungist receives the existing Game Ready sample rather than creating a
@@ -722,30 +646,24 @@ export default function App() {
       return { ok: false, message: 'Running-game checks are available in the installed Windows app.' };
     }
     const result = await nativeApi.scanExternalGamesNow().catch(() => null);
+    if (result?.noTargets) return { ok:false, message:'No local game paths to check. Locate your game in Library first.' };
+    if (result?.unavailable) return { ok: false, message: 'Windows could not provide game paths. NEO-LIB will retry automatically.' };
     if (!result?.ok) return { ok: false, message: result?.busy ? 'The game scan is already running. Try again in a moment.' : 'I could not check running games right now.' };
     if (!result.active) return { ok: true, active: false, message: 'I could not match a running game to a NEO-LIB library entry.' };
     const game = { id: result.gameId, name: result.name || 'A library game', source: 'external' };
     setExternalRunningGame(game);
-    setExternalRestOverride(true);
-    setRunningGame(game);
-    showMajorMascotNotice({
-      key: `external-rest-${game.id}-${Date.now()}`,
-      kind: 'external-rest',
-      title: `${game.name} was detected`,
-      body: 'It is running outside NEO-LIB, so I automatically put the launcher into Rest Mode. Background effects and non-essential checks are paused, and NEO-LIB will wake again when the game closes.',
-    });
     return { ok: true, active: true, game };
-  }, [showMajorMascotNotice]);
+  }, []);
   const enableExternalRestMode = React.useCallback((game) => {
     const active = game || externalRunningGame;
     if (!active?.id) return { ok: false, message: 'I need to identify the running game first.' };
     // Retained as a safe idempotent fallback for any older/manual caller. The
     // normal watcher now enters this state automatically after a confident match.
     setExternalRestOverride(true);
-    setRunningGame({ ...active, source: 'external' });
+    setRunningGame(current => current?.source === 'neolib' ? current : { ...active, source: 'external' });
     notify(`${active.name} is running from another launcher. NEO-LIB is now resting.`);
     return { ok: true, active: true, game: active };
-  }, [externalRunningGame]);
+  }, [externalRunningGame,notify]);
   const askFungist = React.useCallback(async (message, history = [], visibleLibraryGames = []) => {
     if (!nativeApi?.askFungist) return { ok: false, error: 'Fungist chat is available in the NEO-LIB desktop app.' };
     return nativeApi.askFungist({ mascotId: settings.mascotId || 'fungist', apiKey: settings.geminiKey || '', message, history, libraryContext: mascotLibraryContext(visibleLibraryGames), model: settings.aiModel || 'gemini-2.5-flash' });
@@ -932,7 +850,14 @@ export default function App() {
       notify(`Launch Doctor · ${current.name} closed immediately more than once.`);
     }
   };
-  useGameSessionEvents({ enabled: isElectron, nativeApi, libraryRef, setLibrary, setRunningGame, setRatingPromptGame, recordLaunchProblem });
+  const publicGames = React.useMemo(() => visibleUnlockedGames(library.games || [], library.categories || [], []), [library.games, library.categories]);
+  const launchSequence = useLaunchSequence(settings, publicGames,
+    manualRestActive || trayRestActive || moduleWindowCount > 0 || lounge.active || firstRunPhase !== 'ready');
+  React.useEffect(() => () => window.clearTimeout(fungistLaunchTimer.current), []);
+  const { rememberStart, finishSession, recap } = useSessionRecaps({
+    enabled: settings.fungistEnabled !== false, publicGames, preferences: settings.fungistNotifications, setLibrary,
+  });
+  useGameSessionEvents({ enabled: isElectron, nativeApi, libraryRef, rememberStart, finishSession, setLibrary, setRunningGame, setRatingPromptGame, recordLaunchProblem });
   const removeGame = (id) => {
     setWorkspaceLibrary((prev) => {
       const order = { ...(prev[sliceK.order] || {}) };
@@ -968,7 +893,7 @@ export default function App() {
       const res = await nativeApi.launchGame({
         exePath: g.exePath, launchArgs: g.launchArgs || '', workingDirectory: g.workingDirectory || '', gameId: g.id, name: g.name, launchToken,
         trackPlaytime,
-        launcher: g.launcher || '', source: g.source || '', appid: g.appid || '', steamOwned: g.steamOwned, launchRouteId: g.launchRouteId || '',
+        launcher: g.launcher || '', source: g.source || '', appid: String(g.steamAppId || g.appid || ''), steamOwned: g.steamOwned, launchRouteId: g.launchRouteId || '',
         libraryRootPath: externalRootForGame(g, settings.externalLibraryRoots)?.location || '',
       });
       if (!res.ok) {
@@ -977,10 +902,16 @@ export default function App() {
         return false;
       }
       else {
+        const cinematic = !toolLaunch && launchSequence.start(g, res.target === 'steam' ? 'Opening through Steam'
+          : res.target === 'launcher' || g.launchTargetType === 'uri' ? 'Opening launcher' : 'Launching');
+        if (res.target === 'launcher' && !toolLaunch) {
+          notify('Launcher opened. Waiting for ' + g.name + ' to start…');
+          return true;
+        }
         if (toolLaunch || g.launchTargetType === 'uri' || res.target === 'steam') {
           if (toolLaunch) updateSetting({ lastToolId: g.id });
           if (res.target === 'steam' && !toolLaunch) {
-            updateGame(g.id, { lastPlayedAt: Date.now(), journeyStatus: journeyStatusAfterFirstLaunch(g.journeyStatus, g.playtime) });
+            // Opening a Steam URI is only a request. Wait for confirmed play.
             notify(`Opening ${g.name} through Steam…`);
           } else notify(`${g.name} opened.`);
           return true;
@@ -989,15 +920,18 @@ export default function App() {
           playMascotVoice('play-time', { mascotId: settings.mascotId || 'fungist', volume: settings.fungistVoiceVolume ?? 72, cooldownMs: 12_000 });
         }
         const launchOrigin = launchOriginRef.current;
+        if (trackPlaytime) rememberStart(g, 'native-' + g.id, Date.now());
         updateGame(g.id, {
           lastPlayedAt: Date.now(),
           journeyStatus: journeyStatusAfterFirstLaunch(g.journeyStatus, g.playtime),
         });
         window.clearTimeout(fungistLaunchTimer.current);
-        setFungistLaunchCelebration({ key: Date.now(), origin: launchOrigin, gameName: g.name });
-        fungistLaunchTimer.current = window.setTimeout(() => setFungistLaunchCelebration(null), 1_750);
+        if (!cinematic && settings.fungistNotifications?.gameLaunch !== false) {
+          setFungistLaunchCelebration({ key: Date.now(), origin: launchOrigin, gameName: g.name });
+          fungistLaunchTimer.current = window.setTimeout(() => setFungistLaunchCelebration(null), 1_750);
+        } else setFungistLaunchCelebration(null);
         setRunningGame({ id: g.id, name: g.name, source: 'neolib' });
-        notify(`Launching ${g.name}… NEO-LIB is resting in the background.`);
+        if (!cinematic) notify(`Launching ${g.name}…`);
         // A new play session is also a useful time to refresh version evidence.
         // It runs out of view, is bounded in the main process, and only reads
         // local game files/public update pages.
@@ -1014,7 +948,7 @@ export default function App() {
   /* --- Metadata --- */
   // Ref keeps metadata callbacks current for review and repair workflows
   // without retriggering their owners on every render.
-  const refetchGameRef = React.useRef(null);
+  const metadataRequests = React.useRef(new Map());
   const {
     refetchGame,
     applyAcceptedMetadata,
@@ -1023,6 +957,7 @@ export default function App() {
     stopMetadataRepairQueue,
     requestMetadataRefresh,
   } = createMetadataWorkflow({
+    requestState: metadataRequests,
     isElectron,
     notify,
     setRefreshReview,
@@ -1045,8 +980,7 @@ export default function App() {
     guessNameFromPath,
   });
 
-  // Keep ref in sync so background callers always invoke the latest refetchGame
-  React.useEffect(() => { refetchGameRef.current = refetchGame; });
+
 
   /* --- Categories --- */
   const {
@@ -1116,17 +1050,17 @@ export default function App() {
 
   const refetchMissingGenres = async (g) => {
     if (!isElectron) return;
+    const identity = metadataIdentity(g);
+    const exactOnly = Boolean(identity.lockedAppid || identity.launcher === 'battlenet');
     const result = await nativeApi.fetchMetadata({
       query: g.name,
       skipSources: [],
       geminiKey: settings.geminiKey || '',
       aiModel: settings.aiModel || 'gemini-2.5-flash',
-      lockedAppid: String(g.launcher || '').toLowerCase() === 'battlenet' ? null : (g.appid || null),
-      launcher: g.launcher || '',
-      launcherProductId: g.launcherProductId || '',
+      ...identity, exactOnly,
       force: true,
-    });
-    if (result?.genres?.length) updateGame(g.id, { genres: result.genres, genreTags: result.genreTags?.length ? result.genreTags : result.genres });
+    }).catch(() => null);
+    if (result?.genres?.length && usableMetadata(result,{...identity,exactOnly})) updateGame(g.id, { genres: result.genres, genreTags: result.genreTags?.length ? result.genreTags : result.genres });
   };
 
   /* --- Game right-click actions --- */
@@ -1221,7 +1155,7 @@ export default function App() {
     if (action === 'research') {
       const name = await askPrompt({
         title: 'Re-search by name',
-        label: 'New search query (will overwrite metadata):',
+        label: 'Search for a title to review',
         defaultValue: g.name || '',
         placeholder: 'e.g. The Witcher 3',
         confirmLabel: 'Search',
@@ -1271,7 +1205,7 @@ export default function App() {
       setTroubleshoot({ open: false, game: null });
       const name = await askPrompt({
         title: 'Re-search by name',
-        label: 'Search for a different game (this will overwrite metadata):',
+        label: 'Search for a different game to review',
         defaultValue: g.name,
         confirmLabel: 'Search',
       });
@@ -1295,8 +1229,9 @@ export default function App() {
   // was fetched from Steam is NOT a Steam-launcher game.
   const launcherFilter = settings.launcherFilter || 'all';
   const visibleGames = React.useMemo(() => filterByLauncher(currentItems, launcherFilter, isTools), [currentItems, isTools, launcherFilter]);
-  const selected = visibleUnlockedGames(currentItems, currentCats, unlockedCategories).find((g) => g.id === currentSelectedId) || null;
-  const currentPlayingGame = visibleUnlockedGames(library.games, library.categories, unlockedCategories).find(game => !isLibraryTool(game) && game.id === (runningGame || externalRunningGame)?.id) || null;
+  const unlockedItems = React.useMemo(() => visibleUnlockedGames(currentItems, currentCats, unlockedCategories), [currentItems, currentCats, unlockedCategories]);
+  const selected = React.useMemo(() => unlockedItems.find(g => g.id === currentSelectedId) || null, [unlockedItems, currentSelectedId]);
+  const unlockedLibraryGames = React.useMemo(() => visibleUnlockedGames(library.games, library.categories, unlockedCategories), [library.games, library.categories, unlockedCategories]);
   const libraryViewMode = settings.libraryViewMode || 'preview';
   const wallActive = settings.mode === 'library' && libraryViewMode === 'wall';
   const preferredLibraryEntry = React.useMemo(() => preferredLibraryGame(library.games || [], settings.lastGameId), [library.games, settings.lastGameId]);
@@ -1338,7 +1273,7 @@ export default function App() {
   }, [settings.addonsEnabled]);
   const availableAddons = enabledAddons(addonPackages, settings);
   const activeAddon = settings.mode === 'addon' ? availableAddons.find(addon => addon.id === activeAddonId) : null;
-  const addonGames = React.useMemo(() => visibleUnlockedGames(library.games || [], library.categories || [], []), [library.games, library.categories]);
+  const addonGames = publicGames;
   const openAddon = id => { setActiveAddonId(id); updateSetting({ mode: 'addon' }); };
   const saveAddonStorage = React.useCallback(storage => {
     const config = settings.addonConfig || {};
@@ -1360,6 +1295,9 @@ export default function App() {
     const pinned = new Set(settings.pinnedGameIds || []);
     return (library.games || []).find((game) => pinned.has(game.id) && ['available', 'pending'].includes(ledger[game.id]?.status));
   }, [library.games, settings.pinnedGameIds, settings.updateStatusLedger]);
+  const launchKey = fungistLaunchCelebration?.key;
+  const ambientPulse = React.useMemo(() => launchKey > confetti.key
+    ? { kind: 'launch', key: launchKey } : { kind: 'celebrate', key: confetti.key }, [launchKey, confetti.key]);
   const activeVisuals = visualState(settings, visualRestActive);
   const specialUiTheme = activeVisuals.specialTheme;
   const activeEffectsLevel = activeVisuals.effectsLevel;
@@ -1369,9 +1307,13 @@ export default function App() {
   // disappear merely because the player lowers global FX for performance.
   const specialNavDecorationOpacity = activeVisuals.navigationDecorationOpacity;
 
-  if (!startupReady) return <main role="status" className="flex h-screen items-center justify-center bg-[#111018] text-white"><p>{startupError || 'Loading your library…'}</p></main>;
+  if (!startupReady) return <main role="status" className="flex h-screen flex-col items-center justify-center gap-4 bg-[#111018] px-6 text-center text-white">
+    <p>{startupError || 'Loading your library…'}</p>
+    {startupError && <button className="rounded-lg border border-cyan-300 px-4 py-2 hover:bg-cyan-900" data-testid="retry-startup"
+      onClick={() => { setStartupError(''); setStartupAttempt(n => n + 1); }}>Retry loading</button>}
+  </main>;
   return (
-    <div className="neolib-app-shell relative flex h-screen w-screen flex-col bg-surface text-ink" data-neolib-idle={idlePowerSaving ? 'true' : undefined} data-neolib-resting={gameRestActive ? 'true' : 'false'} data-interface-mode={settings.interfaceMode === 'minimalistic' ? 'minimalistic' : 'default'} data-special-theme={specialUiTheme || undefined} style={{
+    <div className="neolib-app-shell relative flex h-screen w-screen flex-col bg-surface text-ink" data-neolib-hidden={pageHidden || undefined} data-neolib-idle={idlePowerSaving ? 'true' : undefined} data-neolib-resting={gameRestActive ? 'true' : 'false'} data-interface-mode={settings.interfaceMode === 'minimalistic' ? 'minimalistic' : 'default'} data-special-theme={specialUiTheme || undefined} style={{
       backgroundImage: customThemeCanvas(settings.theme),
       backgroundSize: settings.theme?.startsWith('custom:') ? 'cover' : undefined, backgroundPosition: settings.theme?.startsWith('custom:') ? 'center' : undefined,
       '--special-ui-decoration-opacity': specialUiOpacity,
@@ -1383,13 +1325,14 @@ export default function App() {
       '--special-industrial-button-frame': `url("${stockThemeAssetUrl('pro', 'controlFrame')}")`,
       '--special-magical-button-frame': `url("${stockThemeAssetUrl('colorful', 'controlFrame')}")`,
     }}>
+      {launchSequence.scene}
       <HoverTips />
       <StorageSafetyNotice status={saveStatus} library={library} settings={settings} onRetry={retrySaves} onExport={exportLibraryBackup} />
       <ControllerNavigationBridge enabled={settings.controllerNavigationEnabled === true} preferredFingerprint={settings.preferredControllerFingerprint || ''} resting={gameRestActive} privacyEpoch={unlockedCategories.join('|')} onBlockedLaunch={() => notify('Controller launch needs its own safety confirmation. Use mouse or keyboard for now.')} />
       {/* Window edge glow — soft inner halo around the frameless window (Riot/Discord style) */}
       <div className="window-edge-glow" aria-hidden="true" />
       {idlePowerSaving && <span role="status" className="pointer-events-none fixed bottom-3 left-3 z-[90] rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--panel)/0.92)] px-3 py-2 text-[11px] text-muted">Idle power saver · mascot and announcements stay on</span>}
-      {!lounge.active && <BgAmbience theme={settings.theme} settings={settings} game={selected} resting={visualRestActive} eventPulse={fungistLaunchCelebration?.key > confetti.key ? { kind: 'launch', key: fungistLaunchCelebration.key } : { kind: 'celebrate', key: confetti.key }} />}
+      {!lounge.active && !pageHidden && <BgAmbience theme={settings.theme} settings={settings} game={selected} resting={visualRestActive} eventPulse={ambientPulse} />}
       {/* Sidebar owns its texture via bgTextureStyle; no full-viewport texture overlay. */}
       <div className="neolib-ui-foreground relative z-20" inert={lounge.active ? '' : undefined}>
         <TitleBar
@@ -1410,8 +1353,9 @@ export default function App() {
 
       <div className="neolib-ui-foreground relative z-20 flex min-h-0 flex-1" inert={lounge.active ? '' : undefined}>
         <SideNavigationRail
+          tweaksOpen={sidebarTweaksOpen} setTweaksOpen={setSidebarTweaksOpen}
           sidebarTweaks={settings.sidebarTweaks} onSidebarTweaksChange={sidebarTweaks => updateSetting({ sidebarTweaks })} onOpenModules={() => setModuleManagerOpen(true)}
-          addonsEnabled={settings.addonsEnabled === true} addons={availableAddons} activeAddonId={activeAddon?.id} onOpenAddon={openAddon} onManageAddons={() => setShowSettings(true)}
+          addonsEnabled={settings.addonsEnabled === true} addons={availableAddons} activeAddonId={activeAddon?.id} onOpenAddon={openAddon} onManageAddons={() => setShowSettings('addons')}
           mode={settings.mode || 'library'}
           libraryViewMode={libraryViewMode}
           onOpenHome={() => { setSelectedId(null); setMode('home'); }}
@@ -1433,7 +1377,7 @@ export default function App() {
         />
         {!wallActive && <Sidebar
           onOpenModules={() => setModuleManagerOpen(true)}
-          addonsEnabled={settings.addonsEnabled === true} addons={availableAddons} onOpenAddon={openAddon} onManageAddons={() => setShowSettings(true)}
+          addonsEnabled={settings.addonsEnabled === true} addons={availableAddons} onOpenAddon={openAddon} onManageAddons={() => setShowSettings('addons')}
           games={visibleGames}
           categories={currentCats}
           gameOrderByCategory={currentOrder}
@@ -1450,7 +1394,7 @@ export default function App() {
           iconPosition={settings.iconPosition || 'left'}
           categoryMarkerMode={settings.categoryMarkerMode || (settings.showCategoryDot === false ? 'background' : 'dot')}
           showCategoryDot={(settings.categoryMarkerMode || (settings.showCategoryDot === false ? 'background' : 'dot')) === 'dot'}
-          pinnedIds={settings.pinnedGameIds || []}
+          pinnedIds={settings.pinnedGameIds}
           collectionCategories={currentCats.filter((category) => !category.private)} privateCollectionCategories={currentCats.filter((category) => category.private && unlockedCategories.includes(category.id))}
           onBulkFavorite={updateBulkFavorite} onBulkJourneyStatus={updateBulkJourneyStatus} onBulkAddCategory={addBulkCategory}
           onBulkReviewMetadata={collectionReview.reviewMetadata} onBulkReviewArtwork={collectionReview.reviewArtwork} onBulkProtect={collectionReview.protect}
@@ -1474,18 +1418,13 @@ export default function App() {
           onChangeLibraryFontCursive={(v) => updateSetting({ libraryFontCursive: v })}
           interfaceMode={settings.interfaceMode || 'default'} onChangeInterfaceMode={(interfaceMode) => updateSetting({ interfaceMode })}
           unseenNewsCount={unseenNewsCount}
-          effectsLevel={(() => {
-            const map = settings.effectsLevelByTheme || {};
-            const perTheme = map[settings.theme || 'synthwave'];
-            if (Number.isFinite(perTheme)) return perTheme;
-            return Number.isFinite(settings.effectsLevel) ? settings.effectsLevel : 2;
-          })()}
+          effectsLevel={activeEffectsLevel}
           currentTheme={settings.theme || 'synthwave'}
           navDecorationOpacity={specialNavDecorationOpacity}
           onChangeEffectsLevel={(v) => {
             const map = { ...(settings.effectsLevelByTheme || {}) };
             map[settings.theme || 'synthwave'] = v;
-            updateSetting({ effectsLevelByTheme: map, effectsLevel: v });
+            updateSetting({ effectsLevelByTheme: map });
           }}
           motionCadence={settings.motionCadence || 'full'}
           onChangeMotionCadence={(v) => updateSetting({ motionCadence: v })}
@@ -1542,7 +1481,7 @@ export default function App() {
           onUnlockCategory={requestUnlock}
           gameResting={visualRestActive}
           restReason={idlePowerSaving ? 'Idle power saver · mascot and announcements stay available.' : restReason}
-          runningGameName={runningGame?.name || ''}
+          runningGameName={currentPlayingGame?.name || ''}
           allGames={library.games || []}
           onOpenSettings={() => setShowSettings(true)}
           onOpenThemes={() => setThemeStudioOpen(true)}
@@ -1558,7 +1497,7 @@ export default function App() {
         <main className="relative flex min-w-0 flex-1 flex-col">
           <div className="flex-1 min-h-0 overflow-hidden">
             {activeAddon ? <AddonPage key={`${activeAddon.id}:${activeAddon.version}`} addon={activeAddon} config={settings.addonConfig[activeAddon.id]} games={addonGames} theme={settings.theme} onStorageChange={saveAddonStorage} onClose={openLibraryDefault} /> : !isTools && settings.mode === 'home' ? (
-              <HomeHub favoriteIds={settings.pinnedGameIds || []} onStorageMeasured={saveStorageMeasurements} games={homeGames} lockedGameCategories={lockedHomeCategoryByGameId} hasPrivateCategories={(library.categories || []).some((category) => category.private)} hasLockedPrivateCategories={(library.categories || []).some((category) => category.private && !unlockedCategories.includes(category.id))} onPanicLock={panicLockPrivateLibrary} resting={visualRestActive} minimalistic={settings.interfaceMode === 'minimalistic'} homeLayout={settings.homeLayout || {}} onUpdateHomeLayout={(homeLayout) => updateSetting({ homeLayout })} onUpdateUpdatesCache={(homeGameUpdatesCache) => updateSetting({ homeGameUpdatesCache })} onSelect={(id) => { if (lockedHomeCategoryByGameId[id]) { notify(`Unlock ${lockedHomeCategoryByGameId[id]} in Library to reveal this game.`); return; } setSelectedId(id); updateSetting({ mode: 'library', libraryViewMode: 'preview' }); }} onOpenPlaytimeImport={() => openPlaytimeImport({ force: true })} onOpenTidyUp={() => { setTidyReviewMode('issues'); setTidyOpen(true); }} />
+              <HomeHub favoriteIds={settings.pinnedGameIds || []} specialTheme={specialUiOpacity ? specialUiTheme : ''} onStorageMeasured={saveStorageMeasurements} games={homeGames} lockedGameCategories={lockedHomeCategoryByGameId} hasPrivateCategories={(library.categories || []).some((category) => category.private)} hasLockedPrivateCategories={(library.categories || []).some((category) => category.private && !unlockedCategories.includes(category.id))} onPanicLock={panicLockPrivateLibrary} resting={visualRestActive} minimalistic={settings.interfaceMode === 'minimalistic'} homeLayout={settings.homeLayout || {}} onUpdateHomeLayout={(homeLayout) => updateSetting({ homeLayout })} onUpdateUpdatesCache={(homeGameUpdatesCache) => updateSetting({ homeGameUpdatesCache })} onSelect={(id) => { if (lockedHomeCategoryByGameId[id]) { notify(`Unlock ${lockedHomeCategoryByGameId[id]} in Library to reveal this game.`); return; } setSelectedId(id); updateSetting({ mode: 'library', libraryViewMode: 'preview' }); }} onOpenPlaytimeImport={() => openPlaytimeImport({ force: true })} onOpenTidyUp={() => { setTidyReviewMode('issues'); setTidyOpen(true); }} />
             ) : !isTools && wallActive ? (
               <CoverWall
                 games={coverWallGames}
@@ -1619,9 +1558,10 @@ export default function App() {
         favouriteUpdate={favouriteUpdate}
         appUpdate={updateInfo?.available ? updateInfo : null}
         activity={mascotActivity}
+        sessionRecap={!majorMascotNotice && !ratingPromptGame && !runningGame && !externalRunningGame ? recap : null}
         onMajorNotice={(notice) => showMajorMascotNotice({ ...notice, status: notice.status || 'Needs attention' })}
         onOpenHealth={openMascotHealth}
-        externalRunningGame={externalRunningGame}
+        externalRunningGame={externalRunningGame && { ...externalRunningGame, name: currentPlayingGame?.id === externalRunningGame.id ? currentPlayingGame.name : 'Game' }}
         onScanRunningGame={scanForExternalRunningGame}
         onEnableExternalRest={enableExternalRestMode}
         onOpenNews={(alert) => {
@@ -1633,7 +1573,8 @@ export default function App() {
         onOpenAppUpdate={openReleasesPage}
         onDismissNews={() => setNewsAlert(null)}
         onAskAi={askFungist}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={() => setShowSettings('artwork')}
+        onOpenMascot={() => setMascotCenterOpen(true)}
         inbox={settings.fungistInbox || []}
         chatHistory={settings.fungistChatHistory || []}
         onSaveChatHistory={(fungistChatHistory) => updateSetting({ fungistChatHistory: Array.isArray(fungistChatHistory) ? fungistChatHistory.slice(-80) : [] })}
@@ -1712,8 +1653,18 @@ export default function App() {
           wizardPrefillRoot,
           wizardAutoScan,
           settings,
-          showSettings,
-          onOpenModules: () => { setShowSettings(false); setModuleManagerOpen(true); },
+          showSettings: Boolean(showSettings),
+          settingsLinks: {
+            initialPage: typeof showSettings === 'string' ? showSettings : 'general',
+            onOpenThemes: () => setThemeStudioOpen(true),
+            onOpenVisuals: () => setVisualsOpen(true),
+            onOpenSidebar: () => setSidebarTweaksOpen(true),
+            onOpenMascot: () => setMascotCenterOpen(true),
+            onOpenControllers: () => setControllerCenterOpen(true),
+            onOpenModules: () => setModuleManagerOpen(true),
+          },
+          currentPlayingGame,
+          nativePlayingId: runningGame?.source === 'neolib' ? runningGame.id : null,
           setShowSettings,
           exportLibraryBackup,
           importLibraryBackup,
@@ -1722,7 +1673,7 @@ export default function App() {
           resetLibraryGames,
           removeMissingGames,
           relocateMissingGame,
-          maintenanceGames: visibleUnlockedGames(library.games, library.categories, unlockedCategories),
+          maintenanceGames: unlockedLibraryGames,
           themeStudioOpen,
           installedCustomThemes,
           refreshCustomThemes,
@@ -1811,7 +1762,7 @@ export default function App() {
           autoSortOpen,
           setAutoSortOpen,
           visibleGames,
-          retroVisibleGames: visibleUnlockedGames(library.games || [], library.categories || [], unlockedCategories),
+          retroVisibleGames: unlockedLibraryGames,
           currentCats,
           handleAutoSortApply,
           undoAutoSort,

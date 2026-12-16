@@ -1,8 +1,8 @@
-export const DEFAULT_HOME_TITLE = Object.freeze({ size: 11, weight: 900, color: 'theme', contrast: 0, uppercase: false });
+export const DEFAULT_HOME_TITLE = Object.freeze({ size: 16, weight: 700, color: 'theme', contrast: 0, uppercase: false });
 const number = (value, fallback, min, max) => value != null && Number.isFinite(Number(value)) ? Math.max(min, Math.min(max, Math.round(Number(value)))) : fallback;
 export function normalizeHomeTitle(raw = {}) {
   raw = raw || {};
-  return { size: number(raw.size, 11, 11, 26), weight: [600, 700, 900].includes(Number(raw.weight)) ? Number(raw.weight) : 900,
+  return { size: number(raw.size, DEFAULT_HOME_TITLE.size, 11, 26), weight: [600, 700, 900].includes(Number(raw.weight)) ? Number(raw.weight) : DEFAULT_HOME_TITLE.weight,
     color: ['theme', 'bright', 'accent'].includes(raw.color) ? raw.color : 'theme',
     contrast: number(raw.contrast, 0, 0, 90), uppercase: raw.uppercase === true };
 }

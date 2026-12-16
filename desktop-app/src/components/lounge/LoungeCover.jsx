@@ -1,84 +1,128 @@
 import React from 'react';
 import { Gamepad2 } from 'lucide-react';
-import { gameArtworkCandidates } from '../../lib/artwork-fallbacks.mjs';
 import { useSteamArtwork } from '../../hooks/use-steam-artwork.mjs';
-
-// Share successful decode/validation between shelf, hero and remounted cards.
-// URL identity keeps an edited game's new cover independent of its old cover.
-const decodedPortraits = new Map();
+import { loungeArtworkGame, loungeCoverSources, protectedCover, rateCover } from './lounge-cover-quality.mjs';
+import { findLoungeCover, invalidateCover, subscribeCoverRecovery } from './lounge-cover-loader.mjs';
 
 function fallbackGradient(name) {
   let hash = 0;
   for (const character of String(name || 'NEO-LIB')) hash = ((hash << 5) - hash + character.charCodeAt(0)) | 0;
   const hue = Math.abs(hash) % 360;
-  return `linear-gradient(145deg, hsl(${hue} 66% 42%), hsl(${(hue + 74) % 360} 72% 24%))`;
+  return `linear-gradient(145deg, hsl(${hue} 37% 28%), hsl(${(hue + 74) % 360} 50% 12%))`;
 }
 
-function fallbackArtwork(game) {
-  const screenshots = Array.isArray(game?.screenshots) ? game.screenshots : [];
-  return [game?.headerImage, game?.background, ...screenshots, game?.capsuleImage, game?.coverUrl]
-    .find(value => typeof value === 'string' && value.trim()) || '';
-}
-
-function LoungeCover({ game }) {
-  game = useSteamArtwork(game);
-  const portraitRef = React.useRef(null);
-  const [rejectedPortraitUrls, setRejectedPortraitUrls] = React.useState([]);
-  const [approvedPortraitUrl, setApprovedPortraitUrl] = React.useState('');
-  const [failedBackdrop, setFailedBackdrop] = React.useState(false);
-  const [failedIcon, setFailedIcon] = React.useState(false);
-  const [coverFit, setCoverFit] = React.useState('contain');
-  React.useEffect(() => {
-    setRejectedPortraitUrls([]);
-    setFailedBackdrop(false);
-    setFailedIcon(false);
-  }, [game?.id]);
-  const portrait = gameArtworkCandidates(game, 'cover').find(url => !rejectedPortraitUrls.includes(url));
+function useFrame(node, scale) {
+  const [size, setSize] = React.useState(null);
   React.useLayoutEffect(() => {
-    const image = portraitRef.current;
-    // Reuse validation before paint only when this actual element has pixels.
-    // A previously approved URL alone does not guarantee a cache hit.
-    if (portrait && decodedPortraits.has(portrait) && image?.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
-      setCoverFit(image.naturalHeight >= image.naturalWidth * 1.15 ? 'cover' : 'contain');
-      setApprovedPortraitUrl(portrait);
-    }
-  }, [portrait, game?.id]);
-  const backdrop = fallbackArtwork(game);
-  const icon = typeof game?.icon === 'string' && game.icon.trim() ? game.icon : '';
-  const rejectPortrait = url => {
-    decodedPortraits.delete(url);
-    setRejectedPortraitUrls(current => current.includes(url) ? current : [...current, url]);
-    setApprovedPortraitUrl(current => current === url ? '' : current);
-  };
-  const portraitVisible = Boolean(portrait && approvedPortraitUrl === portrait);
+    const element = node.current;
+    const update = () => {
+      const density = window.devicePixelRatio || 1;
+      const width = (element.clientWidth || 180) * scale * density;
+      const height = (element.clientHeight || 270) * scale * density;
+      setSize(old => old?.width === width && old.height === height && old.density === density
+        ? old : { width, height, density });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    window.addEventListener('resize', update);
+    return () => { observer.disconnect(); window.removeEventListener('resize', update); };
+  }, [node, scale]);
+  return size;
+}
 
-  return <span className="relative grid h-full w-full place-items-center overflow-hidden" style={{ background: fallbackGradient(game?.name) }} data-testid={!portraitVisible ? 'lounge-cover-fallback' : undefined}>
-    {!portrait && backdrop && !failedBackdrop && <img src={backdrop} alt="" aria-hidden="true" loading="lazy" decoding="async" onError={() => setFailedBackdrop(true)} data-testid="lounge-cover-fallback-art" className="absolute inset-0 h-full w-full scale-105 object-cover opacity-40 transition-opacity duration-300" />}
-    {!portraitVisible && <span className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/25 via-slate-950/35 to-slate-950/85" />}
-    {!portraitVisible && <span className="relative z-[1] grid h-12 w-12 place-items-center overflow-hidden rounded-2xl border border-white/35 bg-black/40 shadow-[0_8px_28px_rgb(0_0_0/.45)]" aria-hidden="true">
+function LoungeCover({ game, revision, scale }) {
+  const [pinMissing, setPinMissing] = React.useState(false);
+  const [reconnect, setReconnect] = React.useState(0);
+  const enriched = useSteamArtwork(game, !protectedCover(game) || pinMissing, reconnect);
+  const steamArtwork = enriched.steamArtwork;
+  const sources = React.useMemo(() => loungeCoverSources({ ...game, steamArtwork }), [game, steamArtwork]);
+  const box = React.useRef(null);
+  const frame = useFrame(box, scale);
+  const [rejected, setRejected] = React.useState([]);
+  const [candidate, setCandidate] = React.useState(null);
+  const [approved, setApproved] = React.useState(null);
+  const [failedIcon, setFailedIcon] = React.useState(false);
+  React.useEffect(() => {
+    if (!frame) return;
+    const controller = new AbortController();
+    let resolved = false;
+    const off = subscribeCoverRecovery(() => {
+      if (!resolved) {
+        setRejected([]);
+        setReconnect(n => n + 1);
+      }
+    });
+    findLoungeCover({ sources, frame, game, revision, rejected, signal: controller.signal,
+      publish: next => {
+        resolved = next.rate?.ready;
+        if (sources.pinned && next.src !== sources.pinned) setPinMissing(true);
+        setCandidate(old => {
+          if (old?.src === next.src && old.metrics === next.metrics) return old;
+          // Keep the best available art on screen during resize and late Steam lookups.
+          if (old && !old.generated && !rejected.includes(old.src) && sources.urls.includes(old.src)
+            && sources.pinned !== next.src && sources.pinned !== old.src) {
+            const current = rateCover(old.metrics, frame, old.options);
+            if (!next.rate || (current.score > next.rate.score + 3 && !next.rate.ready)) return old;
+          }
+          return next;
+        });
+      },
+    });
+    return () => { off(); controller.abort(); };
+  }, [sources, game, revision, frame, rejected]);
+
+  const rejectPortrait = src => {
+    invalidateCover(src, revision);
+    setRejected(old => old.includes(src) ? old : [...old, src]);
+    setCandidate(old => old?.src === src ? null : old);
+    setApproved(old => old?.src === src ? null : old);
+  };
+  const icon = typeof game.icon === 'string' ? game.icon.trim() : '';
+  const images = approved && approved.src !== candidate?.src ? [approved, candidate] : [candidate || approved];
+  return <span ref={box} className="lounge-cover-art relative grid h-full w-full place-items-center overflow-hidden"
+    style={{ background: fallbackGradient(game.name) }} data-testid={approved ? undefined : 'lounge-cover-fallback'}>
+    {!approved && <span className="pointer-events-none absolute inset-0 bg-gradient-to-b from-black/25 via-slate-950/35 to-slate-950/85" />}
+    {!approved && <span className="relative z-[1] grid h-12 w-12 place-items-center overflow-hidden rounded-2xl border border-white/35 bg-black/40 shadow-[0_8px_28px_rgb(0_0_0/.45)]" aria-hidden="true">
       {icon && !failedIcon
         ? <img src={icon} alt="" onError={() => setFailedIcon(true)} className="h-full w-full object-cover" />
         : <Gamepad2 size={22} className="text-white/80" />}
     </span>}
-    {portrait && <img ref={portraitRef} key={portrait} src={portrait} alt="" loading="eager" decoding="async" onError={() => rejectPortrait(portrait)} onLoad={async event => {
-      const image = event.currentTarget;
-      const { naturalWidth, naturalHeight } = image;
-      if (!(naturalWidth > 0 && naturalHeight > 0)) { rejectPortrait(portrait); return; }
-      // Load can precede async decode. Do not remove the fallback until the
-      // actual pixels are ready, or let a superseded candidate approve itself.
-      try { if (image.decode) await image.decode(); }
-      catch { if (image.isConnected) rejectPortrait(portrait); return; }
-      if (image.isConnected) {
-        decodedPortraits.delete(portrait); decodedPortraits.set(portrait, true);
-        if (decodedPortraits.size > 512) decodedPortraits.delete(decodedPortraits.keys().next().value);
-        setApprovedPortraitUrl(portrait);
-        setCoverFit(naturalHeight >= naturalWidth * 1.15 ? 'cover' : 'contain');
-      }
-    }} style={{ objectFit: coverFit }} className={`absolute inset-0 z-[2] h-full w-full ${portraitVisible ? 'visible' : 'invisible'}`} />}
+    {frame && images.map(art => {
+      if (!art) return null;
+      const visible = art.src === approved?.src;
+      const fit = rateCover(art.metrics, frame, art.options);
+      return <React.Fragment key={art.src}>
+        {visible && fit.bleed && <img crossOrigin={art.cors || undefined} src={art.src} alt="" aria-hidden="true"
+          className="lounge-cover-bleed absolute inset-0 h-full w-full object-cover" />}
+        <img data-lounge-cover={art.generated ? 'generated' : fit.portrait ? 'portrait' : 'related'}
+          data-cover-detail={art.metrics.detail} alt="" decoding="async" crossOrigin={art.cors || undefined} src={art.src}
+          onError={() => rejectPortrait(art.src)}
+          onLoad={async event => {
+            const image = event.currentTarget;
+            try {
+              if (!image.naturalWidth || !image.naturalHeight) throw new Error('Empty cover');
+              await image.decode();
+              if (image.isConnected) setApproved(art);
+            } catch { if (image.isConnected) rejectPortrait(art.src); }
+          }}
+          style={fit.style} className={`absolute z-[2] ${visible ? 'visible' : 'invisible'}`} />
+      </React.Fragment>;
+    })}
   </span>;
 }
 
-function RetryingLoungeCover({ game }) {
-  return <LoungeCover key={JSON.stringify([gameArtworkCandidates(game, 'cover'), game.metadataFetchedAt, game.artworkRevisions?.at(-1)?.at])} game={game} />;
+function RetryingLoungeCover({ game, scale = 1 }) {
+  const revision = game.coverRevision || game.artworkRevisions?.at?.(-1)?.at || game.metadataFetchedAt || 0;
+  const record = React.useMemo(() => loungeArtworkGame(game), [game]);
+  // Steam can supply new candidates later without unmounting the existing
+  // image. An actual edit or game switch always creates a fresh owner.
+  const identity = React.useMemo(() => JSON.stringify([record.id, record.name, revision,
+    record.steamAppId, record.coverUrl, record.portraitImage, record.cover, record.capsuleImage,
+    record.headerImage, record.hero, record.heroArtworkOverride, record.background, record.icon,
+    record.iconUrl, record.logo, record.logoImage, Array.isArray(record.screenshots) ? record.screenshots.slice(0, 24) : record.screenshots, record.manualOverride,
+    record.artworkLocks?.cover, record.artworkSources?.cover]), [record, revision]);
+  return <LoungeCover key={identity} game={record} revision={revision} scale={scale} />;
 }
+
 export default React.memo(RetryingLoungeCover);

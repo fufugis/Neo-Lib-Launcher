@@ -6,6 +6,7 @@ document.addEventListener('pointerdown', markIntent, true); document.addEventLis
 const subscribe = (channel, callback) => { const listener = (_event, value) => callback(value); ipcRenderer.on(channel, listener); return () => ipcRenderer.removeListener(channel, listener); };
 contextBridge.exposeInMainWorld('api', {
   readSystemIdleSeconds: () => ipcRenderer.invoke('system:idleSeconds'),
+  steamArtwork: appids => ipcRenderer.invoke('steam:artwork', appids),
   moduleSnapshot: () => ipcRenderer.invoke('modules:snapshot'),
   onModuleContext: callback => subscribe('modules:context', callback),
   onModuleCloseRequest: callback => subscribe('modules:prepareClose', callback),

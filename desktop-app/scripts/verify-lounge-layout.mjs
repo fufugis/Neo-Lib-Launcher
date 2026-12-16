@@ -350,7 +350,7 @@ assert.match(emulatorZoneSource, /className="lounge-toolbar[^\n]+\{zone === 'hom
 assert.doesNotMatch(emulatorZoneSource, /data-testid="lounge-emulator-identity"/, 'a separate full-width emulator banner no longer takes vertical space');
 assert.match(emulatorZoneSource, /function LoungeTopButton/, 'Lounge navigation uses icon-first controls');
 assert.match(emulatorZoneSource, /className="lounge-top-icon__label" aria-hidden="true"/, 'visual dropdown labels supplement accessible button names');
-assert.match(emulatorZoneSource, /<header className="lounge-main-header[^\"]*flex-col items-start/, 'Lounge navigation sits below the heading instead of beneath a top-right performance overlay');
+assert.match(emulatorZoneSource, /<header className="lounge-main-header[^"]*items-center[\s\S]*?lounge-identity[\s\S]*?lounge-top-nav/, 'navigation shares a header with the Lounge wordmark');
 assert.match(loungeStylesSource, /\.lounge-top-nav \{ max-width: 100%;/, 'Lounge navigation stays within the available width');
 assert.match(loungeStylesSource, /\.lounge-top-icon > svg \{[^}]*flex: 0 0 var\(--lounge-nav-icon\)/, 'Lounge navigation icons keep their size beside two-line labels');
 assert.match(emulatorZoneSource, /lounge-console-tab__label/, 'console labels can appear beneath the marks');

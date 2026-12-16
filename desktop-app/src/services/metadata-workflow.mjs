@@ -6,7 +6,7 @@ import {
 } from '../state/metadata-refresh-state.mjs';
 import { recordOperationDiagnostic } from './operation-journal.mjs';
 import { cleanDescriptionText } from '../lib/descriptionFormatting.mjs';
-import { portraitArtwork } from '../lib/game-artwork-model.mjs';
+import { cacheReviewedImage, metadataIdentity, preserveExistingPortrait, protectMetadataPatch, usableMetadata } from '../lib/metadata-identity.mjs';
 
 export function createMetadataWorkflow({
   isElectron,
@@ -26,18 +26,13 @@ export function createMetadataWorkflow({
   setMode,
   setFetchPickerGame,
   metadataRepairQueue,
+  requestState = {current:new Map()},
   currentItems,
   setConfirmCfg,
   guessNameFromPath,
   now = () => Date.now(),
 }) {
-  const refetchGame = async (g, opts = {}) => {
-    if (!isElectron) { notify('Re-fetch only works in the installed app.'); return null; }
-    if (!opts.silent && !opts.autoApply && !opts.forceSearch) {
-      setRefreshReview({ games: [g], index: 0, field: 'all-locked', options: opts });
-      return null;
-    }
-    setFetching(true);
+  const lookup = async (g, opts, current) => {
     const query = opts.query || g.metadataQuery || g.name || guessNameFromPath(g.exePath);
     const skip = [];
     if (opts.skipCurrentSource && g.source) skip.push(g.source);
@@ -46,7 +41,8 @@ export function createMetadataWorkflow({
     // request a "Re-search" (different query) to escape the lock.
     // Battle.net owns its own product identity. An old/cross-store appid must
     // never bypass Blizzard's exact catalogue route during Re-fetch info.
-    const lockedAppid = (!opts.forceSearch && g.appid && String(g.launcher || '').toLowerCase() !== 'battlenet') ? g.appid : null;
+    const identity = metadataIdentity(g);
+    const lockedAppid = opts.forceSearch ? null : identity.lockedAppid;
   
     // An imported launcher record can have a technical or shortened display
     // name. If the first automatic lookup comes up empty, quietly retry with
@@ -54,8 +50,9 @@ export function createMetadataWorkflow({
     // and nearby title/readme fields. This is the same evidence shown in the
     // manual picker, now used before asking the player to rescue a failed
     // import. Exact Steam app IDs remain locked and never fuzzy-researched.
+    const exactOnly = Boolean(lockedAppid || (!opts.forceSearch && identity.launcher === 'battlenet'));
     const queries = [query];
-    if (!lockedAppid && g.exePath && nativeApi?.deriveMetadataHints) {
+    if (!lockedAppid && !opts.forceSearch && identity.launcher !== 'battlenet' && g.exePath && nativeApi?.deriveMetadataHints) {
       try {
         const hints = await nativeApi.deriveMetadataHints({ exePath: g.exePath, currentName: g.name || query });
         for (const hint of (hints?.hints || []).slice(0, 8)) {
@@ -68,16 +65,20 @@ export function createMetadataWorkflow({
     let result = null;
     let resolvedQuery = query;
     for (const candidate of queries) {
+      if (!current()) return null;
       result = await nativeApi.fetchMetadata({
         query: candidate,
         skipSources: skip,
         geminiKey: settings.geminiKey || '',
         aiModel: settings.aiModel || 'gemini-2.5-flash',
         lockedAppid,
-        launcher: g.launcher || '',
-        launcherProductId: g.launcherProductId || '',
+        launcher: opts.forceSearch ? '' : identity.launcher,
+        launcherProductId: opts.forceSearch ? '' : identity.launcherProductId,
+        exactOnly,
         force: !opts.silent,
       });
+      if (!current()) return null;
+      if (!usableMetadata(result, {lockedAppid, exactOnly, launcher:identity.launcher})) result = null;
       if (result) {
         resolvedQuery = candidate;
         break;
@@ -96,78 +97,80 @@ export function createMetadataWorkflow({
       && result?.source === 'battlenet'
       && !opts.forceSearch;
     if (!opts.silent && !opts.autoApply && !authoritativeBattleNet) {
-      setFetching(false);
       setAcceptPreview({ open: true, game: g, proposed: result, busy: false });
       return result;
     }
     if (!result) {
-      setFetching(false);
       if (!opts.silent && !opts.quiet) {
         notify(`No match for "${resolvedQuery}" — opening Troubleshoot…`);
         setTroubleshoot({ open: true, game: g });
       }
       return null;
     }
-    const portrait = portraitArtwork(result);
-    let coverUrl = portrait || result.capsuleImage || null;
-    if (coverUrl && coverUrl.startsWith('http')) {
-      coverUrl = (await nativeApi.cacheImage(coverUrl, result.name)) || coverUrl;
-    }
-    updateGame(g.id, {
-      name: result.name || g.name,
-      appid: result.appid || g.appid,
-      source: result.source,
-      coverUrl: coverUrl || g.coverUrl,
-      icon: g.icon || coverUrl || result.capsuleImage || result.headerImage || null,
-      portraitImage: portrait || g.portraitImage || '',
-      headerImage: result.headerImage || g.headerImage,
-      background: result.background || g.background,
-      shortDescription: result.shortDescription ? cleanDescriptionText(result.shortDescription) : g.shortDescription,
-      about: result.about ? cleanDescriptionText(result.about) : g.about,
-      genres: result.genres?.length ? result.genres : g.genres || [],
-      genreTags: result.genreTags?.length ? result.genreTags : g.genreTags || [],
-      developers: result.developers?.length ? result.developers : g.developers || [],
-      publishers: result.publishers?.length ? result.publishers : g.publishers || [],
-      releaseDate: result.releaseDate || g.releaseDate || '',
-      metacritic: result.metacritic ?? g.metacritic,
-      screenshots: result.screenshots?.length ? result.screenshots : g.screenshots || [],
-      website: result.website || g.website || '',
-      capabilities: result.capabilities?.length ? result.capabilities : g.capabilities || [],
-      achievementSummary: result.achievementSummary?.supported
-        ? (g.achievementSummary?.syncState === 'linked' && g.achievementSummary.source === 'steam' && String(result.appid || g.appid || '') === String(g.achievementSummary.appid || '')
-          ? { ...result.achievementSummary, appid: g.achievementSummary.appid, earned: g.achievementSummary.earned, steamid64: g.achievementSummary.steamid64, syncedAt: g.achievementSummary.syncedAt, syncState: 'linked' }
-          : result.achievementSummary)
-        : g.achievementSummary || null,
-      metadataFetchedAt: Date.now(),
-    });
-    setFetching(false);
-    if (!opts.quiet) notify(`Updated · ${result.name || g.name} (via ${result.source})`);
+    if (g.manualOverride && (opts.autoApply || opts.silent)) return null;
+    result = preserveExistingPortrait(g,result);
+    const portrait = result.portraitImage;
+    const cover = portrait || (!g.coverUrl && !g.portraitImage ? result.capsuleImage : undefined);
+    const proposed = { ...result, portraitImage:portrait, coverUrl:cover,
+      icon:g.icon || result.icon || cover || result.headerImage };
+    await saveReviewed(g, proposed, current);
+    if (current() && !opts.quiet && !opts.silent) notify(`Updated · ${result.name || g.name} (via ${result.source})`);
     return result;
   };
-  
-  // Apply a previewed metadata patch (called from AcceptMetadataModal).
-  const applyAcceptedMetadata = async (g, patch) => {
-    const portrait = portraitArtwork(patch);
-    let coverUrl = portrait || patch.capsuleImage || patch.coverUrl || null;
-    if (coverUrl && coverUrl.startsWith('http')) {
-      coverUrl = (await nativeApi.cacheImage(coverUrl, patch.name)) || coverUrl;
+
+  const saveReviewed = async (game, proposed, current, cache = true) => {
+    const patch = protectMetadataPatch(game,proposed);
+    for (const key of ['shortDescription','about']) if (patch[key]) patch[key] = cleanDescriptionText(patch[key]);
+    const cover = patch.portraitImage || patch.coverUrl || (!game.coverUrl && !game.portraitImage ? patch.capsuleImage : undefined);
+    if (cover && cache) patch.coverUrl = await cacheReviewedImage(nativeApi,cover,patch.name || game.name);
+    if (!current()) return;
+    const latest = libraryRef.current.games?.find(item => item.id === game.id) || game;
+    const linked = latest.achievementSummary;
+    if (patch.achievementSummary?.supported && linked?.syncState === 'linked' && linked.source === 'steam'
+      && String(patch.appid || latest.appid || '') === String(linked.appid || '')) {
+      patch.achievementSummary = { ...patch.achievementSummary, appid:linked.appid, earned:linked.earned,
+        steamid64:linked.steamid64, syncedAt:linked.syncedAt, syncState:'linked' };
     }
-    updateGame(g.id, {
-      ...patch,
-      ...(patch.achievementSummary?.supported && g.achievementSummary?.syncState === 'linked'
-        && g.achievementSummary.source === 'steam'
-        && String(patch.appid || g.appid || '') === String(g.achievementSummary.appid || '')
-        ? { achievementSummary: { ...patch.achievementSummary, appid: g.achievementSummary.appid, earned: g.achievementSummary.earned, steamid64: g.achievementSummary.steamid64, syncedAt: g.achievementSummary.syncedAt, syncState: 'linked' } }
-        : {}),
-      ...(patch.shortDescription != null ? { shortDescription: cleanDescriptionText(patch.shortDescription) } : {}),
-      ...(patch.about != null ? { about: cleanDescriptionText(patch.about) } : {}),
-      coverUrl: coverUrl || g.coverUrl,
-      icon: g.icon || coverUrl || patch.headerImage || null,
-      portraitImage: portrait || g.portraitImage || '',
-    });
-    notify(`Updated · ${patch.name || g.name} (via ${patch.source || 'manual'})`);
+    const safe = protectMetadataPatch(latest,patch);
+    if (Object.keys(safe).length) updateGame(game.id,{...safe,metadataFetchedAt:now()});
   };
-  
+
+  const refetchGame = async (g, opts = {}) => {
+    if (!isElectron) { notify('Re-fetch only works in the installed app.'); return null; }
+    if (!opts.silent && !opts.autoApply && !opts.forceSearch) {
+      setRefreshReview({ games:[g], index:0, field:'all-locked', options:opts });
+      return null;
+    }
+    const token = Symbol();
+    const state = requestState.current;
+    state.set(g.id,token);
+    const current = () => state.get(g.id) === token;
+    setFetching(true);
+    try {
+      return await lookup(g,opts,current);
+    } catch {
+      if (current() && !opts.silent) notify('Metadata lookup failed. Your saved information is unchanged. Try again or choose another source.');
+      return null;
+    } finally {
+      if (current()) state.delete(g.id);
+      if (!state.size) setFetching(false);
+    }
+  };
+
+  const applyAcceptedMetadata = async (g, patch, {cache = true} = {}) => {
+    // A newer explicit review wins even if an older request is still caching images.
+    const state = requestState.current, token = Symbol();
+    state.set(g.id, token);
+    const current = () => state.get(g.id) === token;
+    try {
+      await saveReviewed(g,patch,current,cache);
+      if (current()) notify(`Updated · ${patch.name || g.name}${patch.source ? ` (via ${patch.source})` : ''}`);
+    } finally {
+      if (current()) state.delete(g.id);
+      if (!state.size) setFetching(false);
+    }
+  };
+
   const beginMetadataRepairQueue = (queueGames) => {
     const queue = startRefreshQueue(queueGames || []);
     if (!queue.active) { notify('No unidentified games to review.'); return; }

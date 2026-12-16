@@ -5,14 +5,35 @@ process-path monitor also records time for known Library games started from
 Steam, Battle.net, Epic and other launchers. It does not install a background
 service. Time played while NEO-LIB is completely closed cannot be reconstructed.
 
+Use **Settings → General → Check running games** with the game open.
+A manual scan shares any Windows query already in progress. The last check
+shows a matched visible title and its tracking mode, or explains a missing
+match, unavailable Windows data or an empty watch list. Rest Mode preferences
+are separate from automatic playtime. A private title stays hidden when locked.
+
 ## Identification and timing
 
 - Match a saved executable exactly; alternatively match a playable executable
   under the game's explicit install folder. More-specific folders win. Drive
   roots and generic shared install folders are not fallback game identities.
+- Launcher imports retain their installation folder. Legacy Battle.net WoW
+  entries pointing at World of Warcraft Launcher.exe or WowLauncher.exe can
+  recover that launcher's owned parent folder for detection without changing
+  the saved launch target. An explicit install folder takes precedence. Retail,
+  Classic and other edition subfolders share this path-based fallback; another
+  drive/install or a game title alone cannot match. WowVoiceProxy/WowError are
+  excluded, so a remaining voice/error helper cannot keep gameplay active.
+- Older Steam entries can derive their own game folder under steamapps/common.
+  Known Blizzard and League of Legends launchers wait for the matching game
+  client. A local Windows shortcut can match a local executable target exactly.
+  Its arguments are never run by the detector. Ambiguous shared folders are
+  skipped unless a specific executable identifies the game.
 - Reject launchers, helpers, updaters and crash reporters. One process belongs
   to one Library game. Native-tracked games and their duplicate paths are
   excluded. Steam URI launches are observed through the real game process.
+- Games that begin and end between checks or whose paths Windows withholds
+  may be missed. A normal exit can include time until the next observation.
+  Tracking does not inspect game memory or send a process inventory.
 - The existing cadence remains 30 seconds idle / 8 seconds active. Initial
   credit is bounded to the monitor's current lifetime and at most 30 seconds of
   process age. Process-query failures are unknown state, not proof of exit.

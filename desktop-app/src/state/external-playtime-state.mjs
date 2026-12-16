@@ -1,9 +1,11 @@
+import {journeyStatusAfterFirstLaunch} from '../lib/game-journey-model.mjs';
+import {isLibraryTool} from './tools-category-state.mjs';
 import {recordPlaytimeDays} from './playtime-days.mjs';
-import {isEmulatorEntry} from '../lib/emulator-profile-model.mjs';
+import {isEmulatorEntry,isRomGame} from '../lib/emulator-profile-model.mjs';
 import {sessionResult} from './playtime-state.mjs';
 const valid=e=>e&&typeof e.sessionId==='string'&&e.sessionId.length<=128&&[e.totalSeconds,e.basePlaytime,e.at,e.startedAt].every(Number.isFinite)&&e.totalSeconds>=0&&e.totalSeconds<=366*86400&&e.basePlaytime>=0&&e.startedAt>0&&e.at>=e.startedAt;
 export function externalSessionResult(game,event) {
-  if(!game||!valid(event)||String(game.id)!==String(event.gameId)||game.trackingMethod==='manual'||isEmulatorEntry(game)||event.startedAt<Number(game.playtimeResetAt||0))return {patch:null,shouldPromptRating:false};
+  if(!game||isRomGame(game)||isLibraryTool(game)||!valid(event)||String(game.id)!==String(event.gameId)||game.trackingMethod==='manual'||isEmulatorEntry(game)||event.startedAt<Number(game.playtimeResetAt||0))return {patch:null,shouldPromptRating:false};
   const receipts=Object.fromEntries(Object.entries(game.externalPlaytimeSessions||{}).filter(([,value])=>value&&Number.isFinite(value.totalSeconds)&&Number.isFinite(value.basePlaytime)&&Number.isFinite(value.at)));
   const previous=receipts[event.sessionId];
   if(previous&&(previous.totalSeconds>event.totalSeconds||previous.final&&!event.final||previous.totalSeconds===event.totalSeconds&&(!event.final||previous.final)))return {patch:null,shouldPromptRating:false};
@@ -13,7 +15,11 @@ export function externalSessionResult(game,event) {
     // Anchored totals reconcile an absolute Steam import without adding its
     // already-observed minutes again at the next external checkpoint.
     playtime:Math.max(Number(game.playtime)||0,base+event.totalSeconds/60)};
-  if(delta>0){patch.lastPlayedAt=Math.max(Number(game.lastPlayedAt)||0,event.at);patch.playtimeDays=recordPlaytimeDays(game.playtimeDays,delta,event.at);}
+  if(delta>0){
+    if (!event.replayed && !previous?.totalSeconds && !(Number(game.playtime)>0)) {
+      patch.journeyStatus=journeyStatusAfterFirstLaunch(game.journeyStatus,game.playtime);
+    }
+    patch.lastPlayedAt=Math.max(Number(game.lastPlayedAt)||0,event.at);patch.playtimeDays=recordPlaytimeDays(game.playtimeDays,delta,event.at);}
   return {patch,shouldPromptRating:event.final===true&&!previous?.final&&sessionResult(game,event.totalSeconds,event.at).shouldPromptRating};
 }
 export function applyExternalSession(library,event) {

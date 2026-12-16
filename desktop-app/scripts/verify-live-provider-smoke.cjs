@@ -78,13 +78,13 @@ function stripHtml(value) { return String(value || '').replace(/<[^>]+>/g, ' ').
   await run('Public search', async () => {
     const items = await web.searchDuckDuckGo('Portal 2 official game');
     assert(Array.isArray(items), 'public search response was not normalized');
-    return `${items.length} normalized results`;
+    return items.length ? `${items.length} normalized results` : 'no usable public results';
   });
 
   const specialist = createSpecialistMetadataProviderService({ httpGetText: getText, httpPostJson: async () => ({}), cleanTitle: value => stripHtml(value) });
   await run('itch.io', async () => {
     const items = await specialist.itchSearch('Celeste');
-    assert(Array.isArray(items), 'itch.io response was not normalized');
+    assert(items.length && items.some(item => /celeste/i.test(item.title)), 'itch.io returned no matching Celeste results');
     return `${items.length} normalized results`;
   });
 

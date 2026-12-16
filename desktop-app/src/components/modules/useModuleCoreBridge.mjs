@@ -1,5 +1,5 @@
 import React from 'react';
-import { moduleSnapshot, moduleStorage } from './module-model.mjs';
+import { moduleChanges, moduleSnapshot, moduleStorage } from './module-model.mjs';
 import { customThemePackages } from '../../themes/stock-theme-registry.mjs';
 
 // The main renderer stays the sole persistence and game-launch owner.
@@ -10,12 +10,8 @@ export function useModuleCoreBridge(options) {
   const latest = React.useRef({ options, snapshot }); latest.current = { options, snapshot };
   const previous = React.useRef({ lounge: {}, custom: {} });
   React.useEffect(() => {
-    const delta = { lounge: {}, custom: {} }; let changed = false;
-    for (const section of ['lounge', 'custom']) for (const [key, value] of Object.entries(snapshot[section])) {
-      const encoded = JSON.stringify(value);
-      if (previous.current[section][key] !== encoded) { previous.current[section][key] = encoded; delta[section][key] = value; changed = true; }
-    }
-    if (changed) void nativeApi?.publishModuleContext?.(delta).then(result => { if (!result?.ok) previous.current = { lounge: {}, custom: {} }; }).catch(() => { previous.current = { lounge: {}, custom: {} }; });
+    const delta = moduleChanges(previous.current, snapshot);
+    if (delta) void nativeApi?.publishModuleContext?.(delta).then(result => { if (!result?.ok) previous.current = { lounge: {}, custom: {} }; }).catch(() => { previous.current = { lounge: {}, custom: {} }; });
   }, [nativeApi, snapshot]);
   React.useEffect(() => nativeApi?.onModuleRequest?.(async message => {
     const { options: current } = latest.current;

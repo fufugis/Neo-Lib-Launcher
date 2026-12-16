@@ -71,7 +71,7 @@ export default function AppUpdatePrompt({ info, paused, onDownload, onReleaseNot
         <button type="button" onClick={onReleaseNotes} className="rounded-lg border hairline px-3 py-2 text-sm">Release notes</button>
         <button type="button" data-controller-close onClick={dismiss} className="rounded-lg border hairline px-3 py-2 text-sm">Later</button>
       </div>
-      <p className="text-xs text-muted">Shown once per release after dismissal. You can check again from Settings → Updates or use the update badge.</p>
+      <p className="text-xs text-muted">Shown once per release after dismissal. You can check again from Settings → About &amp; updates or use the update badge.</p>
     </div>
   </Modal>;
 }

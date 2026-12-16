@@ -1,3 +1,4 @@
+const { createBoundedCache } = require('../bounded-cache.cjs');
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 const CONFIDENCE = Object.freeze({
   'saved source': 100,
@@ -9,7 +10,7 @@ const CONFIDENCE = Object.freeze({
 
 function createUpdateSourceDiscoveryService({ search, battleNetProducts = [], now = Date.now }) {
   if (typeof search !== 'function') throw new TypeError('createUpdateSourceDiscoveryService requires a search function.');
-  const cache = new Map();
+  const cache = createBoundedCache({ maxEntries: 512, maxBytes: 2 * 1024 * 1024, ttlMs: SIX_HOURS, now });
 
   function titleTokens(name = '') {
     return String(name).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/)

@@ -1,3 +1,5 @@
+const { handoffFor } = require('./game-process-identity.cjs');
+
 function createGameLaunchService({
   shell, spawn, path, crypto, platform = process.platform, appStartedAt,
   recordSafety, readSharedSafety, writeSharedSafety, setDiscordActivity,
@@ -94,19 +96,33 @@ function createGameLaunchService({
       const argv = parseLaunchArguments(launchArgs || '');
       if (platform === 'win32') {
         const child = spawn(exePath, argv, { detached: true, stdio: 'ignore', cwd: workingDirectory || path.dirname(exePath) });
-        const startedAt = nowMs();
-        const key = gameId || exePath;
-        runningGames.set(key, { startedAt });
-        setDiscordActivity({ name, startedAt });
-        child.on('exit', () => {
-          const seconds = Math.max(1, Math.round((nowMs() - startedAt) / 1000));
-          runningGames.delete(key);
-          clearDiscordActivity();
-          sendExited({ gameId, exePath, seconds: trackPlaytime ? seconds : 0, ...(!trackPlaytime ? { trackingDisabled: true } : {}) });
+        // These clients can outlive the actual game. The path watcher owns
+        // gameplay from the first confirmed game process until the last exit.
+        if (handoffFor(launcher, path.basename(exePath))) {
+          return new Promise(resolve => {
+            child.once('error', error => resolve({ ok: false, error: String(error) }));
+            child.once('spawn', () => { child.unref(); resolve({ ok: true, target: 'launcher' }); });
+          });
+        }
+        // Windows reports failures such as a missing executable asynchronously.
+        // Wait for spawn before entering Rest Mode or opening a play session.
+        return new Promise(resolve => {
+          child.once('error', error => resolve({ ok: false, error: String(error) }));
+          child.once('spawn', () => {
+            const startedAt = nowMs();
+            const key = gameId || exePath;
+            runningGames.set(key, { startedAt });
+            setDiscordActivity({ name, startedAt });
+            child.once('exit', () => {
+              const seconds = Math.max(1, Math.round((nowMs() - startedAt) / 1000));
+              runningGames.delete(key);
+              clearDiscordActivity();
+              sendExited({ gameId, exePath, seconds: trackPlaytime ? seconds : 0, ...(!trackPlaytime ? { trackingDisabled: true } : {}) });
+            });
+            child.unref();
+            resolve({ ok: true });
+          });
         });
-        child.on('error', () => { runningGames.delete(key); clearDiscordActivity(); });
-        child.unref();
-        return { ok: true };
       }
       const error = await shell.openPath(exePath);
       return { ok: !error, error: error || undefined };

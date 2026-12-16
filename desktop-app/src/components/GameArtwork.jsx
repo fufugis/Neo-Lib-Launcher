@@ -7,9 +7,11 @@ import { useSteamArtwork } from '../hooks/use-steam-artwork.mjs';
 // Any working related image remains a last resort before the local SVG.
 export default function GameArtwork({ game = {}, role = 'cover', className = '', alt = '', loading = 'lazy', onDimensions }) {
   game = useSteamArtwork(game, role === 'icon' || role === 'cover');
-  const urls = gameArtworkCandidates(game, role);
+  const urls = gameArtworkCandidates(game, role, { includeGenerated: false });
+  const placeholder = generatedGameArtwork(game, role);
+  urls.push(placeholder);
   const retry = `${game.metadataFetchedAt || ''}:${game.artworkRevisions?.at(-1)?.at || ''}`;
-  return <ArtworkImage key={JSON.stringify([urls, retry])} urls={urls} preferShape={Boolean(steamArtworkId(game)) && !explicitArtwork(game, role)} placeholder={generatedGameArtwork(game, role)} role={role} className={className} alt={alt} loading={loading} onDimensions={onDimensions} />;
+  return <ArtworkImage key={JSON.stringify([urls, retry])} urls={urls} preferShape={Boolean(steamArtworkId(game)) && !explicitArtwork(game, role)} placeholder={placeholder} role={role} className={className} alt={alt} loading={loading} onDimensions={onDimensions} />;
 }
 
 function ArtworkImage({ urls, preferShape, placeholder, role, className, alt, loading, onDimensions }) {
@@ -25,9 +27,9 @@ function ArtworkImage({ urls, preferShape, placeholder, role, className, alt, lo
     else setIndex(current => Math.min(current + 1, urls.length - 1));
   };
   return <>
-    {!loaded && <img src={placeholder} alt="" aria-hidden="true" className={className} style={{ objectFit: 'contain' }} decoding="async" />}
+    {!loaded && url !== placeholder && <img src={placeholder} alt="" aria-hidden="true" className={className} style={{ objectFit: 'contain' }} decoding="async" />}
     <img key={`${index}:${url}`} src={url} alt={alt} loading={loading} decoding="async" className={className}
-      data-game-artwork={role} style={{ objectFit: fit, visibility: loaded ? 'visible' : 'hidden' }} onError={next} onLoad={async event => {
+      data-game-artwork={role} style={{ objectFit: fit, visibility: loaded || url === placeholder ? 'visible' : 'hidden' }} onError={next} onLoad={async event => {
         const image = event.currentTarget;
         if (!(image.naturalWidth > 0 && image.naturalHeight > 0)) { next(); return; }
         const ratio = image.naturalWidth / image.naturalHeight;

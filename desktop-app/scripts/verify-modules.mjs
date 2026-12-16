@@ -53,11 +53,19 @@ try {
   assert.equal(service.read(event(lounge)).official.owner, 'NEO-LIB');
   assert.equal(service.authorize('library:load', event(lounge)), false);
   assert.equal(service.authorize('dialog:importLoungeBackground', event(lounge)), true);
+  assert.equal(service.authorize('steam:artwork', event(lounge)), true);
+  assert.equal(service.authorize('steam:artwork', { sender: lounge.webContents, senderFrame: {} }), false);
   assert.equal(service.authorize('modules:snapshot', { sender: lounge.webContents, senderFrame: {} }), false, 'subframes never inherit module privileges');
   assert.equal(service.publish(event(lounge), snapshot).ok, false);
   assert.equal(service.arm(event(lounge)).token, `core-${core.webContents.id}`, 'trusted module launch is bound to core-owned launch flow');
   service.publish(event(core), { lounge: { initialResume: { gameId: 'game1' } }, custom: {} });
+  let gameEncodes = 0;
+  Object.defineProperty(snapshot.lounge.games, 'toJSON', {
+    configurable:true, value() { gameEncodes++; return [...this]; },
+  });
   service.publish(event(core), { lounge: { initialResume: { gameId: 'game2' } }, custom: {} });
+  assert.equal(gameEncodes,0,'preference changes do not serialize games in the main process');
+  delete snapshot.lounge.games.toJSON;
   const update = lounge.messages.at(-1).value;
   assert.equal(update.patch, true); assert.deepEqual(Object.keys(update.lounge), ['initialResume'], 'resume updates do not resend scenery or library');
   assert.equal(service.read(event(lounge)).lounge.games.length, 1);
@@ -71,6 +79,7 @@ try {
   const context = service.read(event(custom)); assert.equal(context.official, false, 'author string does not confer official ownership');
   assert.equal(context.games[0].id, 'public'); assert(!context.lounge);
   assert.equal(service.authorize('modules:armLaunch', event(custom)), false);
+  assert.equal(service.authorize('steam:artwork', event(custom)), false);
   assert.equal(service.authorize('dialog:importLoungeBackground', event(custom)), false);
   assert.equal(service.arm(event(custom)).ok, false);
   assert.equal((await service.request(event(custom), { type: 'launch', gameId: 'game1', token: 'bad' })).ok, false);
@@ -92,20 +101,62 @@ try {
   stalledLounge.close(); [...timers][0]();
   assert.equal(stalledLounge.dead, true, 'a stalled renderer cannot trap OS close'); assert.equal(timers.size, 0);
 
+  service.publish(event(core),snapshot);
+  await service.open();
+  const interrupted = created.at(-1).window;
+  const send = core.webContents.send;
+  core.webContents.send = () => { throw Error('core gone'); };
+  const rejected = service.request(event(interrupted), { type:'updates' });
+  assert.equal(timers.size,0,'failed request delivery must clear its timer immediately');
+  assert.equal((await rejected).ok,false);
+  core.webContents.send = send;
+  const scanning = service.request(event(interrupted), { type:'storageScan' });
+  interrupted.webContents.send = () => { throw Error('renderer gone'); };
+  interrupted.close();
+  assert(interrupted.dead);
+  assert.equal((await scanning).ok,false);
+  assert.equal(timers.size,0);
+
+  await service.open();
+  const quitWindow = created.at(-1).window;
+  const saving = service.request(event(quitWindow), { type:'preferences', value:{} });
+  quitWindow.close();
+  const opening = service.open(manifest.id);
+  service.closeAll();
+  service.closeAll();
+  assert.equal(timers.size,0);
+  assert.equal((await saving).ok,false);
+  assert(quitWindow.dead);
+  service.publish(event(core),snapshot);
+  assert.equal((await opening).ok,false,'delayed package lookup cannot cross a core restart');
+  assert.equal((await service.open()).ok,true,'fresh core can open Lounge again');
+  service.closeAll();
+
   const calls = []; const registry = createIpcRegistry({ ipcMain: { handle: (channel, fn) => calls.push(fn) }, authorizeRequest: (channel, request) => service.authorize(channel, request) });
   registry.handle('library:load', () => 'private-core-data');
   assert.equal(calls[0]({ sender: { id: 900, mainFrame: {} }, senderFrame: {} }).code, 'CAPABILITY_DENIED');
   assert.equal(calls[0](event(core)), 'private-core-data');
+  const [protectedGame] = projectLoungeGames([{ id: 'private-art', artworkLocks: { cover: true, icon: true },
+    manualOverride: true, artworkSources: { cover: 'Player selected', icon: 'secret' },
+    artworkRevisions: [{ at: 117, coverUrl: 'secret' }] }]);
+  assert.deepEqual(protectedGame.artworkLocks, { cover: true });
+  assert.equal(protectedGame.manualOverride, true);
+  assert.equal(protectedGame.coverRevision, 117);
+  assert.equal(protectedGame.artworkSources.cover, 'Player selected');
+  assert(!JSON.stringify(protectedGame).includes('secret'));
   const projected = projectLoungeGames([{ id: 'a', name: 'A', exePath: 'secret', shortDescription: 'Story', developers: ['Author'] }]);
   assert.equal(projected[0].exePath, undefined); assert.equal(projected[0].shortDescription, 'Story');
   assert.equal(projected[0].hasLaunchTarget, true); assert.equal(getLibraryHealth(projected).noLaunchTarget, 0);
   assert.equal(getRecommendations(projected, []).length, 1, 'Home recommendations preserve configured launch status without paths');
   const data = moduleSnapshot({ loungeGames: [{ id: 'a', name: 'A' }], publicGames: [], settings: { geminiKey: 'secret', steamGridDbKey: 'secret', modulesEnabled: false }, installedCustomThemes: [], resting: false });
+  assert.equal(data.lounge.games[0].skipLaunchScene, true);
+  assert.equal(projectLoungeGames([{ id: 'a' }], [{ id: 'a' }])[0].skipLaunchScene, undefined);
   assert(!JSON.stringify(data).includes('secret')); assert.equal(data.custom.enabled, false);
   assert(addonDocument('<h1>Module</h1>', false, 'module').includes('window.neoLibModule=window.neoLibAddon'));
   const app = await fs.readFile(new URL('../src/App.jsx', import.meta.url), 'utf8');
   assert(!app.includes('<NeoLounge')); assert(app.includes('useModuleCoreBridge'));
   const preload = await fs.readFile(new URL('../electron/module-preload.cjs', import.meta.url), 'utf8');
+  assert(preload.includes("ipcRenderer.invoke('steam:artwork', appids)"));
   assert(!preload.includes('loadLibrary:')); assert(!preload.includes('saveSettings:')); assert(!preload.includes('openPath:'));
   console.log('PASS: official ownership/reserved identity, module import/runtime/removal, distinct window lifecycle, sender/subframe capability guards, core-bound launch requests, privacy projection, delta-only updates and crash cleanup. Live desktop acceptance still required.');
 } finally { await fs.rm(root, { recursive: true, force: true }); }

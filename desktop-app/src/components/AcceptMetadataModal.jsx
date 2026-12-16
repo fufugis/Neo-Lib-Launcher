@@ -5,6 +5,7 @@ import { Check, X, GripVertical, Lock, RefreshCw, ExternalLink } from 'lucide-re
 import { cn } from '../lib/utils';
 import { genreDisplayGroups, normalizeGenreProfile } from '../lib/genreTaxonomy';
 import { cleanDescriptionText } from '../lib/descriptionFormatting.mjs';
+import { preserveExistingPortrait, protectMetadataPatch } from '../lib/metadata-identity.mjs';
 import { normalizeArtworkLocks } from '../lib/artwork-revision-model.mjs';
 
 const isElectron = typeof window !== 'undefined' && !!window.api;
@@ -37,14 +38,14 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
   /* eslint-disable react-hooks/set-state-in-effect */
   React.useEffect(() => {
     if (open) {
-      setRename(game?.name || '');
+      setRename(game?.metadataQuery || game?.name || '');
       setPick(metadataPickDefaults(proposed?.artworkOnly));
     }
   }, [open, game?.id, proposed?.artworkOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   /* eslint-enable react-hooks/set-state-in-effect */
 
   if (!open || !game) return null;
-  const p = proposed || {};
+  const p = preserveExistingPortrait(game, proposed) || {};
   const nothingFound = !proposed;
   const proposedTags = p.genreTags?.length ? p.genreTags : (p.genres || []);
   const proposedProfile = proposedTags.length ? normalizeGenreProfile({ rawTags: proposedTags, source: p.source || 'web' }) : null;
@@ -58,7 +59,7 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
     : metadataPickDefaults(false, val));
   const pickOnlyChanged = () => setPick({
     name: !!(p.name && p.name !== game.name),
-    image: !!(p.headerImage || p.capsuleImage || p.background),
+    image: !!(p.icon || p.portraitImage || p.headerImage || p.capsuleImage || p.background),
     description: !!((p.shortDescription || p.about) && (p.shortDescription || p.about) !== (game.shortDescription || game.about)),
     genres: !!(p.genres?.length),
     developer: !!(p.developers?.length),
@@ -69,17 +70,21 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
   });
 
   const accept = () => {
-    if (!proposed) return;
+    if (!proposed || !Object.values(pick).some(Boolean)) return;
     // Build the patch from only the fields the user checked.
-    const patch = { manualOverride: p.artworkOnly ? Boolean(game.manualOverride) : false, source: p.artworkOnly ? (game.source || p.source || 'web') : (p.source || 'web') };
+    const patch = { source: p.artworkOnly ? (game.source || p.source || 'web') : (p.source || 'web') };
     if (pick.name)        patch.name = p.name || game.name;
-    if (p.appid && /^\d+$/.test(String(p.appid))) patch.appid = String(p.appid);
+    if (!p.artworkOnly && p.appid && /^\d+$/.test(String(p.appid))) patch.appid = String(p.appid);
     if (pick.description) {
       patch.shortDescription = cleanDescriptionText(p.shortDescription || '');
-      patch.about = cleanDescriptionText(p.about || p.shortDescription || '');
+      patch.about = cleanDescriptionText(p.about || (!game.about ? p.shortDescription : '') || '');
     }
     if (pick.image) {
       const artworkSources = { ...(game.artworkSources || {}) };
+      if (!artworkLocks.icon && p.icon) {
+        patch.icon = p.icon;
+        artworkSources.icon = p.source || 'Metadata review';
+      }
       if (!artworkLocks.hero && p.headerImage) {
         patch.headerImage = p.headerImage;
         artworkSources.hero = p.source || 'Metadata review';
@@ -87,11 +92,11 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
       if (!artworkLocks.cover && (p.portraitImage || p.capsuleImage)) {
         patch.capsuleImage = p.capsuleImage || game.capsuleImage || '';
         patch.portraitImage = p.portraitImage || game.portraitImage || '';
-        patch.coverUrl = p.portraitImage || p.capsuleImage || game.coverUrl;
+        patch.coverUrl = p.portraitImage || game.coverUrl || p.capsuleImage;
         artworkSources.cover = p.source || 'Metadata review';
       }
       if (!artworkLocks.background && (p.background || p.headerImage)) {
-        patch.background = p.background || p.headerImage || game.background;
+        patch.background = p.background || game.background || p.headerImage;
         artworkSources.background = p.source || 'Metadata review';
       }
       patch.artworkSources = artworkSources;
@@ -108,9 +113,9 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
       patch.capabilities = p.capabilities;
       if (p.achievementSummary?.supported) patch.achievementSummary = p.achievementSummary;
     }
-    if (p.website) patch.website = p.website;
-    if (p.metacritic != null) patch.metacritic = p.metacritic;
-    onAccept(patch);
+    if (pick.name && p.website) patch.website = p.website;
+    if (pick.name && p.metacritic != null) patch.metacritic = p.metacritic;
+    onAccept(protectMetadataPatch(game,patch));
   };
 
   return renderForegroundPortal(
@@ -180,6 +185,7 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
             </div>
           ) : (
             <div className="grid gap-3 p-5 md:grid-cols-2">
+              {p.metadataFallback && <p className="md:col-span-2 text-xs text-amber-200" role="status">Only the search preview was available. Missing fields will keep your current information.</p>}
               {/* Field-selector toolbar — pick which fields to apply on Accept */}
               <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-md hairline bg-panel/40 px-3 py-2">
                 <div className="text-[10.5px] uppercase tracking-wider text-muted">
@@ -211,10 +217,10 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
               </div>
 
               {/* Artwork comparison stays review-first and honors Workshop locks. */}
-              {(p.headerImage || p.capsuleImage || p.background) && (
+              {(p.icon || p.portraitImage || p.headerImage || p.capsuleImage || p.background) && (
                 <div className="md:col-span-2 rounded-md hairline bg-panel/30 p-3">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div><div className="text-[9px] uppercase tracking-wider text-[rgb(var(--accent-2))]">Artwork review</div><div className="mt-0.5 text-xs text-muted">Current and suggested artwork stay separate until you apply the review.</div></div><FieldCheck label="Use suggested artwork" checked={pick.image} onToggle={(v) => setPick((s) => ({ ...s, image: v }))} testid="accept-pick-image" /></div>
-                  <div className={cn('grid gap-2 sm:grid-cols-2 transition-opacity', !pick.image && 'opacity-40 grayscale')}><ArtworkReviewCard label="Current" image={game.portraitImage || game.coverUrl || game.headerImage} /><ArtworkReviewCard label={`Suggested · ${p.source || 'reviewed source'}`} image={p.portraitImage || p.capsuleImage || p.headerImage || p.background} /></div>
+                  <div className={cn('grid gap-2 sm:grid-cols-2 transition-opacity', !pick.image && 'opacity-40 grayscale')}><ArtworkReviewCard label="Current" image={game.portraitImage || game.coverUrl || game.headerImage} /><ArtworkReviewCard label={`Suggested · ${p.source || 'reviewed source'}`} image={p.portraitImage || p.capsuleImage || p.headerImage || p.background || p.icon} /></div>
                   {Object.entries(artworkLocks).filter(([, locked]) => locked).length > 0 && <p className="mt-2 inline-flex items-center gap-1.5 text-[10px] text-[rgb(var(--accent-2))]"><Lock size={11} />Protected artwork is kept: {Object.entries(artworkLocks).filter(([, locked]) => locked).map(([slot]) => slot).join(', ')}.</p>}
                 </div>
               )}
@@ -348,7 +354,7 @@ export default function AcceptMetadataModal({ open, game, proposed, onAccept, on
               </button>
               <button
                 data-testid="accept-meta-accept"
-                disabled={nothingFound}
+                disabled={nothingFound || !Object.values(pick).some(Boolean)}
                 onClick={accept}
                 className={cn(
                   'inline-flex items-center gap-1.5 rounded-md px-4 h-8 text-xs font-bold shadow-[0_0_14px_-2px_rgb(var(--accent)/0.7)]',

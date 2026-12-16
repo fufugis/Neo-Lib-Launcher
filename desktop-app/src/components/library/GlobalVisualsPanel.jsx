@@ -1,10 +1,10 @@
 import React from 'react';
+import { visualState } from '../../state/settings-state.mjs';
 import LibraryVisualsPopover from './LibraryVisualsPopover';
 import { sidebarButtonGeometry } from './sidebar-tweaks-model.mjs';
 
 export default function GlobalVisualsPanel({ settings, sidebarWidth, wallActive, onUpdateSetting, onOpenFeedback, onClose }) {
-  const theme = settings.theme || 'synthwave';
-  const perThemeLevel = settings.effectsLevelByTheme?.[theme];
+  const { theme, effectsLevel } = visualState(settings);
   return <LibraryVisualsPopover
     railWidth={sidebarButtonGeometry(settings.sidebarTweaks).compact}
     sidebarWidth={wallActive ? 0 : sidebarWidth}
@@ -34,9 +34,9 @@ export default function GlobalVisualsPanel({ settings, sidebarWidth, wallActive,
     onChangeLibraryFont={(libraryFont) => onUpdateSetting({ libraryFont })}
     onChangeLibraryFontWeight={(libraryFontWeight) => onUpdateSetting({ libraryFontWeight })}
     onChangeLibraryFontCursive={(libraryFontCursive) => onUpdateSetting({ libraryFontCursive })}
-    effectsLevel={Number.isFinite(perThemeLevel) ? perThemeLevel : Number.isFinite(settings.effectsLevel) ? settings.effectsLevel : 2}
+    effectsLevel={effectsLevel}
     currentTheme={theme}
-    onChangeEffectsLevel={(effectsLevel) => onUpdateSetting({ effectsLevelByTheme: { ...(settings.effectsLevelByTheme || {}), [theme]: effectsLevel }, effectsLevel })}
+    onChangeEffectsLevel={(effectsLevel) => onUpdateSetting({ effectsLevelByTheme: { ...(settings.effectsLevelByTheme || {}), [theme]: effectsLevel } })}
     motionCadence={settings.motionCadence || 'full'}
     onChangeMotionCadence={(motionCadence) => onUpdateSetting({ motionCadence })}
     bgTextureId={settings.bgTextureId || 'none'}

@@ -5,6 +5,7 @@
  *   Steam Store metadata fetch, and game launching.
  */
 const { app, BrowserWindow, ipcMain, dialog, shell, nativeImage, Tray, Menu, protocol, screen, safeStorage, powerMonitor, net: electronNet } = require('electron');
+const { createBoundedCache } = require('./bounded-cache.cjs');
 const { createLoungeBackgroundHandler } = require('./images/lounge-background-protocol.cjs');
 protocol.registerSchemesAsPrivileged([{ scheme: 'neolib-background', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 const path = require('path');
@@ -276,8 +277,14 @@ const junkService = createJunkService({
 function httpGetJson(url, timeoutMs = 7000, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'NEO-LIB/1.7.9', ...extraHeaders } }, (res) => {
+      if (res.statusCode < 200 || res.statusCode >= 300) { res.resume(); reject(new Error('Provider returned HTTP ' + res.statusCode)); return; }
       let body = '';
-      res.on('data', (chunk) => (body += chunk));
+      res.on('error',reject);
+      res.setEncoding('utf8');
+      res.on('data', chunk => {
+        body += chunk;
+        if (body.length > 8_000_000) req.destroy(new Error('Provider response too large'));
+      });
       res.on('end', () => {
         try { resolve(JSON.parse(body)); }
         catch (e) { reject(e); }
@@ -466,7 +473,8 @@ function createWindow() {
       source,
     });
   });
-  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+  mainWindow.webContents.on('render-process-gone', (event, details) => {
+    if (event.sender === mainWindow?.webContents) moduleWindows.closeAll();
     recordLaunchSafety('renderer-process-gone', {
       reason: String(details?.reason || 'unknown'),
       exitCode: Number(details?.exitCode) || 0,
@@ -838,8 +846,9 @@ function cleanSearchTerm(name) {
 // Lightweight fuzzy score between two strings (0-1, higher = better).
 function fuzzyScore(a, b) {
   if (!a || !b) return 0;
-  const A = a.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim();
-  const B = b.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim();
+  const normalize = value => String(value).normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const A = normalize(a), B = normalize(b);
+  if (!A || !B) return 0;
   if (A === B) return 1.0;
   if (B.startsWith(A) || A.startsWith(B)) return 0.92;
   if (B.includes(A) || A.includes(B)) return 0.82;
@@ -860,7 +869,12 @@ function fuzzyScore(a, b) {
 // unattended import/refresh path.
 function pickConfidentMatch(query, results, nameKey = 'name', minimumScore = 0.68) {
   if (!results || results.length === 0) return null;
-  const scored = results.map((r) => ({ r, s: fuzzyScore(query, r[nameKey] || '') }));
+  const extras = /\b(?:dlc|soundtrack|demo|playtest|prologue|season pass|artbook|dedicated server)\b/ig;
+  const suffixes = value => (String(value).match(extras) || []).map(word => word.toLowerCase());
+  const requested = suffixes(query);
+  const scored = results.filter(r => r && typeof r[nameKey] === 'string'
+    && suffixes(r[nameKey]).every(label => requested.includes(label)))
+    .map(r => ({ r, s: fuzzyScore(query, r[nameKey]) }));
   scored.sort((a, b) => b.s - a.s);
   return scored[0]?.s >= minimumScore ? scored[0].r : null;
 }
@@ -885,8 +899,11 @@ function httpGetText(url, timeoutMs = 15_000, redirects = 0) {
           if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
             res.resume();
             if (redirects >= 5) return reject(new Error('Too many redirects.'));
-            return resolve(httpGetText(new URL(res.headers.location, parsed).toString(), timeoutMs, redirects + 1));
+            try { return resolve(httpGetText(new URL(res.headers.location, parsed).toString(), timeoutMs, redirects + 1)); }
+            catch { return reject(new Error('Invalid provider redirect.')); }
           }
+          if (res.statusCode < 200 || res.statusCode >= 300) { res.resume(); reject(new Error('Provider returned HTTP ' + res.statusCode)); return; }
+          res.on('error',reject);
           let body = '';
           res.setEncoding('utf8');
           res.on('data', (chunk) => {
@@ -1238,6 +1255,7 @@ function sendExternalPlaytime(payload) {
 }
 const externalGameWatch = createExternalGameWatchService({
   execFile, path, normalWinPath, isLikelyGameExe,
+  readShortcutLink: file => shell.readShortcutLink(file),
   getRunningGameKeys: () => gameLaunchService.runningKeys(),
   now: Date.now, makeSessionId: () => crypto.randomUUID(), sendSession: sendExternalPlaytime,
   sendExternalState(payload) {
@@ -1247,15 +1265,27 @@ const externalGameWatch = createExternalGameWatchService({
 const externalReplayClients = new Map();
 remainingIpcServices["game:watchExternal"] = async (_e, { games = [], clientId = 'legacy' } = {}) => {
   const snapshots = externalSessionJournal.entries();
-  const adjusted = games.map(game => ({ ...game, playtime: Math.max(Number(game.playtime) || 0, ...snapshots.filter(entry => entry.gameId === String(game.id) && entry.startedAt >= Number(game.playtimeResetAt || 0)).map(entry => entry.basePlaytime + entry.totalSeconds / 60)) }));
+  const watched = new Map(games.map(game => [String(game.id),game]));
+  const recovered = new Map();
+  for (const entry of snapshots) {
+    const game = watched.get(entry.gameId);
+    if (!game || entry.startedAt < Number(game.playtimeResetAt || 0)) continue;
+    recovered.set(entry.gameId, Math.max(recovered.get(entry.gameId) || 0, entry.basePlaytime + entry.totalSeconds / 60));
+  }
+  const adjusted = games.map(game => ({ ...game, playtime: Math.max(Number(game.playtime) || 0, recovered.get(String(game.id)) || 0) }));
   const result = await externalGameWatch.watch({ games: adjusted });
   const clientKey = String(_e?.sender?.id || 0) + ':' + clientId;
-  if (!externalReplayClients.has(clientKey)) externalReplayClients.set(clientKey, new Map());
+  if (!externalReplayClients.has(clientKey)) {
+    externalReplayClients.set(clientKey, new Map());
+    const active = externalGameWatch.activeState?.();
+    if (active) _e?.sender?.send?.('game:externalState', active);
+  }
   while (externalReplayClients.size > 4) externalReplayClients.delete(externalReplayClients.keys().next().value);
   const delivered = externalReplayClients.get(clientKey);
   for (const snapshot of snapshots) {
     const revision = snapshot.totalSeconds + ':' + snapshot.final;
-    if (delivered.get(snapshot.sessionId) === revision || !games.some(game => String(game.id) === snapshot.gameId && game.trackingEnabled !== false && snapshot.startedAt >= Number(game.playtimeResetAt || 0))) continue;
+    const game = watched.get(snapshot.gameId);
+    if (!game || delivered.get(snapshot.sessionId) === revision || game.trackingEnabled === false || snapshot.startedAt < Number(game.playtimeResetAt || 0)) continue;
     delivered.set(snapshot.sessionId, revision);
     // Replay to the requesting page, never broadcast recovery to other pages.
     _e?.sender?.send?.('playtime:externalSession', { ...snapshot, replayed: true });
@@ -1783,10 +1813,18 @@ function metaTag(html, key) {
 }
 
 async function battleNetMetadata(query, productIdentity = '', force = false) {
-  const product = battleNetProductFor(query, productIdentity);
+  // Resolve the saved product before a renamed title. Match short codes
+  // as whole identifiers so e.g. "d3" inside a folder is not a product.
+  const productKey = String(productIdentity || '').replace(/^battlenet:/i, '').trim();
+  const byIdentity = value => {
+    const key = value.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return BATTLENET_PRODUCTS.find(entry => (entry.ids || []).some(id => id.replace(/_/g, '') === key))
+      || BATTLENET_PRODUCTS.find(entry => entry.match.test(value));
+  };
+  const product = byIdentity(productKey) || byIdentity(String(query || ''));
   if (!product) return null;
   const cached = BATTLENET_METADATA_CACHE.get(product.name);
-  if (!force && cached && Date.now() - cached.at < 12 * 60 * 60 * 1000) return cached.value;
+  if (!force && cached && Date.now() - cached.at < (cached.partial ? 60000 : 12 * 60 * 60 * 1000)) return cached.value;
   // The maintained Blizzard product identity is already enough to recover a
   // correct, useful library record. The public product page enriches art and
   // current wording when reachable, but a transient CDN/locale failure must
@@ -1815,6 +1853,7 @@ async function battleNetMetadata(query, productIdentity = '', force = false) {
     const html = await httpGetText(product.url, 10_000);
     const image = metaTag(html, 'og:image');
     const description = metaTag(html, 'og:description') || metaTag(html, 'description');
+    if (!image && !description) throw new Error('Product metadata unavailable');
     const value = {
       ...fallback,
       shortDescription: description || fallback.shortDescription,
@@ -1827,7 +1866,8 @@ async function battleNetMetadata(query, productIdentity = '', force = false) {
     BATTLENET_METADATA_CACHE.set(product.name, { at: Date.now(), value });
     return value;
   } catch {
-    BATTLENET_METADATA_CACHE.set(product.name, { at: Date.now(), value: fallback });
+    if (cached && !cached.partial) return cached.value;
+    BATTLENET_METADATA_CACHE.set(product.name, { at: Date.now(), value: fallback, partial: true });
     return fallback;
   }
 }
@@ -2020,31 +2060,10 @@ async function expandSteamGridDbCandidate(candidate) {
 }
 
 async function expandSteam(c) {
-  const det = await httpGetJson(`https://store.steampowered.com/api/appdetails?appids=${c.id}&l=en&cc=us`);
-  const entry = det && det[c.id];
-  if (!entry || !entry.success) return null;
-  const d = entry.data;
-  const genreTags = await steamGenreEvidence(c.id, d);
-  return {
-    source: 'steam',
-    appid: c.id,
-    name: d.name,
-    shortDescription: d.short_description,
-    about: stripHtml(d.about_the_game || '').slice(0, 1400),
-    headerImage: d.header_image,
-    capsuleImage: d.capsule_imagev5 || d.capsule_image,
-    portraitImage: (await storeProviders.getSteamPortraitImages(c.id))[0] || `https://cdn.cloudflare.steamstatic.com/steam/apps/${c.id}/library_600x900.jpg`,
-    icon: (await storeProviders.getSteamArtwork([c.id]))[0]?.icon || '',
-    background: d.background_raw || d.background,
-    screenshots: (d.screenshots || []).slice(0, 6).map((s) => s.path_full),
-    genres: (d.genres || []).map((g) => g.description),
-    genreTags,
-    developers: d.developers || [],
-    publishers: d.publishers || [],
-    releaseDate: d.release_date ? d.release_date.date : '',
-    metacritic: d.metacritic ? d.metacritic.score : null,
-    website: d.website || '',
-  };
+  const details = await storeProviders.getSteamDetails(c.id);
+  if (!details) return null;
+  const { aboutTheGame, ...metadata } = details;
+  return { ...metadata, source: 'steam', about: aboutTheGame };
 }
 
 async function listGogCandidates(term) {
@@ -2363,50 +2382,24 @@ async function listAiCandidates(term, geminiKey, aiModel) {
   }];
 }
 
-remainingIpcServices["metadata:auto"] = async (_e, { query, skipSources = [], geminiKey, aiModel, lockedAppid, launcher, launcherProductId, force = false }) => {
+remainingIpcServices["metadata:auto"] = async (_e, { query, skipSources = [], geminiKey, aiModel, lockedAppid, launcher, launcherProductId, force = false, exactOnly = false }) => {
   const launcherKey = String(launcher || '').toLowerCase();
   // A Battle.net product identity is authoritative for its own import. Check
   // it before an inherited/old Steam app ID so a cross-store metadata field
   // can never pull Warcraft III or World of Warcraft into the Steam-only path.
   if (launcherKey === 'battlenet') {
     const battleNet = await battleNetMetadata(query, launcherProductId, force);
-    if (battleNet) return enrichMetadataArtwork(battleNet);
+    if (battleNet) return battleNet;
+    if (exactOnly) return null;
   }
+  if (exactOnly && !lockedAppid) return null;
   // If a lockedAppid is provided, skip search entirely and just refresh that exact entry.
   // Delisted Steam products can remain in a customer's library and manifest while
   // disappearing from public store search (and sometimes appdetails).  Never let a
   // failed exact lookup fall through to an unrelated fuzzy match.
   if (lockedAppid) {
-    try {
-      const det = await httpGetJson(
-        `https://store.steampowered.com/api/appdetails?appids=${lockedAppid}&l=en&cc=us`
-      );
-      const entry = det && det[lockedAppid];
-      if (entry && entry.success) {
-        const d = entry.data;
-        const genreTags = await steamGenreEvidence(lockedAppid, d);
-        return {
-          source: 'steam',
-          appid: lockedAppid,
-          name: d.name,
-          shortDescription: d.short_description,
-          about: stripHtml(d.about_the_game || '').slice(0, 1400),
-          headerImage: d.header_image,
-          capsuleImage: d.capsule_imagev5 || d.capsule_image,
-          portraitImage: (await storeProviders.getSteamPortraitImages(lockedAppid))[0] || `https://cdn.cloudflare.steamstatic.com/steam/apps/${lockedAppid}/library_600x900.jpg`,
-          icon: (await storeProviders.getSteamArtwork([lockedAppid]))[0]?.icon || '',
-          background: d.background_raw || d.background,
-          screenshots: (d.screenshots || []).slice(0, 6).map((s) => s.path_full),
-          genres: (d.genres || []).map((g) => g.description),
-          genreTags,
-          developers: d.developers || [],
-          publishers: d.publishers || [],
-          releaseDate: d.release_date ? d.release_date.date : '',
-          metacritic: d.metacritic ? d.metacritic.score : null,
-          website: d.website || '',
-        };
-      }
-    } catch { /* retain the local Steam identity below */ }
+    const details = await expandSteam({ id: lockedAppid });
+    if (details) return details;
     return {
       source: 'steam',
       appid: String(lockedAppid),
@@ -2444,34 +2437,8 @@ remainingIpcServices["metadata:auto"] = async (_e, { query, skipSources = [], ge
       if (data.items && data.items.length > 0) {
         const top = pickConfidentMatch(term, data.items, 'name');
         if (!top) throw new Error('No confident Steam title match.');
-        const det = await httpGetJson(
-          `https://store.steampowered.com/api/appdetails?appids=${top.id}&l=en&cc=us`
-        );
-        const entry = det && det[top.id];
-        if (entry && entry.success) {
-          const d = entry.data;
-          const genreTags = await steamGenreEvidence(top.id, d);
-          return {
-            source: 'steam',
-            appid: top.id,
-            name: d.name,
-            shortDescription: d.short_description,
-            about: stripHtml(d.about_the_game || '').slice(0, 1400),
-            headerImage: d.header_image,
-            capsuleImage: d.capsule_imagev5 || d.capsule_image,
-            portraitImage: (await storeProviders.getSteamPortraitImages(top.id))[0] || `https://cdn.cloudflare.steamstatic.com/steam/apps/${top.id}/library_600x900.jpg`,
-            icon: (await storeProviders.getSteamArtwork([top.id]))[0]?.icon || '',
-            background: d.background_raw || d.background,
-            screenshots: (d.screenshots || []).slice(0, 6).map((s) => s.path_full),
-            genres: (d.genres || []).map((g) => g.description),
-            genreTags,
-            developers: d.developers || [],
-            publishers: d.publishers || [],
-            releaseDate: d.release_date ? d.release_date.date : '',
-            metacritic: d.metacritic ? d.metacritic.score : null,
-            website: d.website || '',
-          };
-        }
+        const details = await expandSteam(top);
+        if (details) return details;
       }
     } catch {}
   }
@@ -2645,13 +2612,13 @@ function detectRunningLaunchers() {
 // but not the rich community tag vocabulary needed for specific subgenres.
 // SteamSpy provides a tag map per app. Cache it for a day and serialize calls
 // at its documented public pace, so a metadata refresh stays respectful.
-const STEAM_TAXONOMY_CACHE = new Map();
+const STEAM_TAXONOMY_CACHE = createBoundedCache({ maxEntries: 512, maxBytes: 2 * 1024 * 1024, ttlMs: 1440 * 60 * 1000 });
 let steamSpyNextRequestAt = 0;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function steamGenreEvidence(appid, storeData = {}) {
   const official = [
-    ...(storeData.genres || []).map((entry) => entry.description),
-    ...(storeData.categories || []).map((entry) => entry.description),
+    ...(Array.isArray(storeData.genres) ? storeData.genres : []).map(entry => entry?.description),
+    ...(Array.isArray(storeData.categories) ? storeData.categories : []).map(entry => entry?.description),
   ].filter(Boolean);
   const key = String(appid || '');
   const cached = STEAM_TAXONOMY_CACHE.get(key);
@@ -2814,7 +2781,7 @@ remainingIpcServices["news:fetchSteam"] = async (_e, { games = [], days = 14, fo
 // Reads the appmanifest_<appid>.acf on disk for a single Steam appid, returns
 // buildid + LastUpdated + SizeOnDisk. Used by GameDetail to display
 // "Updated N days ago · Build 12345". Cached in-process for 5 min per appid.
-const STEAM_MANIFEST_CACHE = new Map(); // appid -> { ts, data }
+const STEAM_MANIFEST_CACHE = createBoundedCache({ maxEntries: 256, maxBytes: 4 * 1024 * 1024, ttlMs: 5 * 60 * 1000 }); // appid -> { ts, data }
 remainingIpcServices["steam:manifest"] = async (_e, appid) => {
   if (!appid) return { ok: false, error: 'no appid' };
   const key = String(appid);
@@ -3169,7 +3136,7 @@ remainingIpcServices["news:fetchAll"] = async (_e, { games = [], days = 14, forc
 // Compact IPC used by GameDetail's "Latest news" blinking pill.
 // Returns AT MOST one item (the newest across all sources for that game),
 // scoped to the last 30 days. Per-game 15-minute cache.
-const LATEST_NEWS_CACHE = new Map(); // gameKey -> { ts, item }
+const LATEST_NEWS_CACHE = createBoundedCache({ maxEntries: 512, maxBytes: 4 * 1024 * 1024, ttlMs: 15 * 60 * 1000 }); // gameKey -> { ts, item }
 remainingIpcServices["news:latestForGame"] = async (_e, game) => {
   if (!game) return { ok: true, item: null };
   const key = String(game.id || game.appid || game.website || '');

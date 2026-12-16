@@ -1,23 +1,29 @@
 // Pure helpers shared by the refresh picker and its regression tests.
+import { metadataIdentity, usableMetadata, preserveExistingPortrait, protectMetadataPatch } from './metadata-identity.mjs';
 import { cleanDescriptionText } from './descriptionFormatting.mjs';
 import { safeGameRecord } from '../state/record-safety.mjs';
 import { gameArtworkCandidates } from './artwork-fallbacks.mjs';
 import { appendArtworkRevision, artworkSnapshot, normalizeArtworkLocks } from './artwork-revision-model.mjs';
 
 const imageUrl = (value) => typeof value === 'string' && /^(https?:|file:|data:image\/)/i.test(value);
-const normalizedTitle = (value) => String(value || '').replace(/[™®©]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const normalizedTitle = (value) => String(value || '').replace(/[™®©]/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 export function matchesCoverTitle(query, candidate, game = {}) {
-  if (game.appid && candidate?.source === 'steam' && String(candidate.appid || candidate.id || '') === String(game.appid)) return true;
+  const {lockedAppid} = metadataIdentity(game);
+  if (lockedAppid && candidate?.source === 'steam') return String(candidate.appid || candidate.id || '') === String(lockedAppid);
   const expected = normalizedTitle(query);
   return Boolean(expected && expected === normalizedTitle(candidate?.name));
 }
 
 export function fieldCandidates(record, field) {
+  if (!record || record.metadataUnavailable) return [];
   record = safeGameRecord(record);
   if (!record) return [];
   const base = { source: record.source || 'Metadata provider', name: record.name || 'Untitled', record };
-  if (field === 'all-locked') return [{ ...base, value: record, key: JSON.stringify(record) }];
+  if (field === 'all-locked') {
+    const candidate = { ...base, value: record, key: JSON.stringify(record) };
+    return Object.keys(selectedRefreshPatch(field,[candidate])).length ? [candidate] : [];
+  }
   if (field === 'description') {
     const value = record.about || record.shortDescription;
     return value ? [{ ...base, value, key: value }] : [];
@@ -36,7 +42,8 @@ export function fieldCandidates(record, field) {
 }
 export function selectedRefreshPatch(field, candidates, game = {}) {
   if (!candidates.length) return {};
-  const { value, record } = candidates[0];
+  const { value } = candidates[0];
+  const record = preserveExistingPortrait(game,candidates[0].record);
   if (field === 'cover') {
     const locks = normalizeArtworkLocks(game.artworkLocks);
     if (locks.cover) return {};
@@ -47,8 +54,8 @@ export function selectedRefreshPatch(field, candidates, game = {}) {
       artworkSources: { ...(game.artworkSources || {}), cover: record.source || 'Artwork review' },
     };
   }
-  if (field === 'icon') return { icon: value };
-  if (field === 'banner') return { headerImage: value, background: value };
+  if (field === 'icon') return protectMetadataPatch(game,{ icon: value });
+  if (field === 'banner') return protectMetadataPatch(game,{ headerImage: value, background: value });
   if (field === 'description') return { about: cleanDescriptionText(value), shortDescription: cleanDescriptionText(record.shortDescription || value) };
   if (field === 'screenshots') return { screenshots: candidates.map(c => c.value) };
   if (field === 'artwork') {
@@ -64,7 +71,7 @@ export function selectedRefreshPatch(field, candidates, game = {}) {
     if (!locks.hero && record.headerImage) { patch.headerImage = record.headerImage; patch.artworkSources.hero = source; }
     if (!locks.background && (record.background || record.headerImage)) { patch.background = record.background || record.headerImage; patch.artworkSources.background = source; }
     if (!locks.logo && (record.logoImage || record.logo)) { patch.logoImage = record.logoImage || record.logo; patch.artworkSources.logo = source; }
-    return patch;
+    return Object.keys(patch).length > 2 ? patch : {};
   }
   // A normal refresh never changes the installed game's identity or launch data.
   const patch = {};
@@ -73,24 +80,41 @@ export function selectedRefreshPatch(field, candidates, game = {}) {
     if (v != null && v !== '' && (!Array.isArray(v) || v.length)) patch[key] = v;
   }
   // A wide header is useful as a hero, but not a fabricated portrait case cover.
-  const cover = record.portraitImage || record.capsuleImage;
+  const cover = record.portraitImage || (!(game.coverUrl || game.portraitImage) && record.capsuleImage);
   if (record.portraitImage) patch.portraitImage = record.portraitImage;
   if (cover) patch.coverUrl = cover;
   if (record.icon) patch.icon = record.icon;
-  return patch;
+  if (record.logoImage || record.logo) patch.logoImage = record.logoImage || record.logo;
+  if (record.capabilities?.length) patch.capabilities = record.capabilities;
+  const safe = protectMetadataPatch(game,patch);
+  if (['coverUrl','icon','headerImage','background','logoImage'].some(key => safe[key] && game[key] && safe[key] !== game[key])) {
+    safe.artworkRevisions = appendArtworkRevision(game.artworkRevisions, artworkSnapshot(game, {reason:'before-metadata-review'}));
+  }
+  return safe;
 }
 
 export function createRefreshSearch(api, game, field, options = {}, verifyCover = async () => true) {
   const found = [], seen = new Set(), checked = new Set(), failures = [];
   const query = options.query || game.metadataQuery || game.name;
+  const identity = metadataIdentity(game);
+  const request = { query, ...identity, lockedAppid: options.forceSearch ? null : identity.lockedAppid,
+    geminiKey: options.geminiKey, aiModel: options.aiModel, force: true };
+  if (!options.forceSearch && (request.lockedAppid || identity.launcher === 'battlenet')) request.exactOnly = true;
   const native = [game.launcher, game.source].find(source => ['itch', 'itchio', 'gog', 'f95zone', 'vndb', 'dlsite', 'jast', 'gamejolt', 'ryuugames'].includes(source));
   const sources = [...new Set([native === 'itchio' ? 'itch' : native || 'steam', 'steam', 'gog', ...(options.steamGridDbKey ? ['steamgriddb'] : []), 'google'])];
   const pending = [];
   let initial = true;
-  const add = async (record, cancelled) => {
-    if (field === 'cover' && !matchesCoverTitle(query, record, game)) return;
+  const add = async (record, cancelled, fromLookup = false) => {
+    if (!record || cancelled() || record.metadataUnavailable) return;
+    if (fromLookup && request.exactOnly && !usableMetadata(record,request)) return;
+    const official = fromLookup && ((identity.launcher === 'battlenet' && record.source === 'battlenet') ||
+      (request.lockedAppid && usableMetadata(record, request)));
+    if (!official && (field === 'cover' || (field === 'all-locked' && !options.forceSearch && (identity.lockedAppid || identity.launcher === 'battlenet')))
+      && !matchesCoverTitle(query,record,game)) return;
     for (const candidate of fieldCandidates(record, field)) {
-      if (cancelled() || seen.has(candidate.key) || checked.has(candidate.key)) continue;
+      if (cancelled()) return;
+      if (seen.has(candidate.key) || checked.has(candidate.key)) continue;
+      if (!Object.keys(selectedRefreshPatch(field,[candidate],game)).length) continue;
       checked.add(candidate.key);
       if (field === 'cover') {
         let verifiedUrl = '';
@@ -120,7 +144,12 @@ export function createRefreshSearch(api, game, field, options = {}, verifyCover 
     async next(limit = 5, cancelled = () => false) {
       if (initial) {
         initial = false;
-        await add(await bounded(() => api.fetchMetadata({ query, launcher: game.launcher || '', launcherProductId: game.launcherProductId || '', lockedAppid: game.launcher === 'battlenet' || options.forceSearch ? null : game.appid || null, force: true, ...options })), cancelled);
+        await add(await bounded(() => api.fetchMetadata(request)), cancelled, true);
+        // The exact installed product is ready. Other providers remain
+        // available on demand without delaying the first usable review.
+        if (found.length && field === 'all-locked' && (request.lockedAppid || identity.launcher === 'battlenet')) {
+          return { candidates:[...found], more:true, failures:[...failures] };
+        }
       }
       // Each click does bounded work; no background crawl through the entire catalogue.
       let expansions = 0;
@@ -130,7 +159,8 @@ export function createRefreshSearch(api, game, field, options = {}, verifyCover 
           const source = sources.shift();
           const result = await bounded(() => api.listCandidates({ source, query, ...(source === 'steamgriddb' ? { steamGridDbKey: options.steamGridDbKey } : {}) }));
           if (result?.error) failures.push(`${source}: ${result.error}`);
-          pending.push(...(result?.candidates || []).filter(candidate => field !== 'cover' || matchesCoverTitle(query, candidate, game)));
+          const list = Array.isArray(result?.candidates) ? result.candidates : [];
+          pending.push(...list.filter(candidate => candidate && (field !== 'cover' || matchesCoverTitle(query, candidate, game))));
           if (!pending.length) continue;
         }
         const candidate = pending.shift();

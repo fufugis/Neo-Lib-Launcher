@@ -55,18 +55,18 @@ function harness(overrides = {}) {
 {
   const requests = [];
   const cachedImages = [];
-  const { workflow, events } = harness({
+  const { workflow, events, games } = harness({
     games: [{ id: 'steam', name: 'Steam Game', appid: 42, launcher: 'steam', exePath: 'C:\\Games\\Steam\\game.exe', coverUrl: 'https://images.test/existing-cover.jpg' }],
     nativeApi: {
       deriveMetadataHints: async () => ({ hints: [{ query: 'Wrong extra title' }] }),
-      fetchMetadata: async (request) => { requests.push(request); return { name: 'Steam Result', source: 'steam', headerImage: 'https://images.test/steam.jpg' }; },
+      fetchMetadata: async (request) => { requests.push(request); return { name: 'Steam Result', source: 'steam', appid:42, portraitFallback:true, portraitImage:'https://images.test/guessed', headerImage: 'https://images.test/steam.jpg' }; },
       cacheImage: async (url) => { cachedImages.push(url); return `cached:${url}`; },
     },
   });
   await workflow.refetchGame({ id: 'steam', name: 'Steam Game', appid: 42, launcher: 'steam', exePath: 'C:\\Games\\Steam\\game.exe', coverUrl: 'https://images.test/existing-cover.jpg' }, { silent: true });
   assert.equal(requests.length, 1);
   assert.equal(requests[0].lockedAppid, 42, 'Known Steam identity must remain locked during automatic refresh');
-  assert.equal(events.updates[0].patch.coverUrl, 'https://images.test/existing-cover.jpg', 'wide Steam headers must not replace an existing portrait cover');
+  assert.equal(({ ...games[0], ...events.updates[0].patch }).coverUrl, 'https://images.test/existing-cover.jpg', 'wide Steam headers must not replace an existing portrait cover');
   assert.equal(events.updates[0].patch.headerImage, 'https://images.test/steam.jpg', 'wide Steam art remains available in the hero slot');
   assert.deepEqual(cachedImages, [], 'wide headers are not cached as cover art');
   assert.deepEqual(events.fetching, [true, false]);
@@ -107,4 +107,43 @@ function harness(overrides = {}) {
   assert.match(events.notices.at(-1), /scrollable review list/);
 }
 
+{
+  const game={id:'s',name:'Portal 2',launcher:'steam',steamAppId:'620',appid:12,source:'steam-import',
+    artworkLocks:{cover:true,icon:true},coverUrl:'mine',icon:'mine',about:'Long description',screenshots:['mine']};
+  const {workflow,events}=harness({games:[game],nativeApi:{fetchMetadata:async request=>{
+    assert.equal(request.lockedAppid,'620');
+    return {source:'steam',name:'Wrong game',appid:21};
+  }}});
+  assert.equal(await workflow.refetchGame(game,{silent:true}),null);
+  assert.equal(events.updates.length,0);
+  await workflow.applyAcceptedMetadata(game,{name:'Portal',source:'steam',appid:21,exePath:'bad',playtime:12,
+    portraitImage:'new',coverUrl:'new',icon:'new',screenshots:[],about:'',headerImage:'hero'});
+  const patch=events.updates[0].patch;
+  for(const key of ['source','appid','exePath','playtime','portraitImage','coverUrl','icon','screenshots','about'])assert(!Object.hasOwn(patch,key),key+' protected');
+  assert.equal(patch.headerImage,'hero');
+}
+{
+  const {workflow,events,games}=harness({nativeApi:{fetchMetadata:async()=>{throw Error('offline')},cacheImage:async()=>{throw Error('cache unavailable')}}});
+  await workflow.refetchGame(games[0],{autoApply:true});
+  assert.deepEqual(events.fetching,[true,false]);
+  assert.equal(events.updates.length,0);
+  await workflow.applyAcceptedMetadata(games[0],{source:'gog',portraitImage:'https://images.test/cover'});
+  assert.equal(events.updates[0].patch.coverUrl,'https://images.test/cover');
+}
+{
+  const promises=[];
+  const {workflow,events,games}=harness({nativeApi:{fetchMetadata:()=>new Promise(resolve=>promises.push(resolve))}});
+  const a=workflow.refetchGame(games[0],{silent:true}),b=workflow.refetchGame(games[0],{silent:true});
+  promises[1]({source:'gog',name:'Latest'});await b;
+  promises[0]({source:'gog',name:'Stale'});await a;
+  assert.deepEqual(events.updates.map(v=>v.patch.name),['Latest']);
+}
+{
+  let finish;
+  const {workflow,events,games}=harness({nativeApi:{cacheImage:()=>new Promise(resolve=>{finish=resolve;})}});
+  const old=workflow.applyAcceptedMetadata(games[0],{name:'Stale',portraitImage:'https://images.test/slow'});
+  await workflow.applyAcceptedMetadata(games[0],{name:'Newer'});
+  finish('cached:old');await old;
+  assert.deepEqual(events.updates.map(v=>v.patch.name),['Newer']);
+}
 console.log('PASS: metadata workflow preserves reviewed refresh, store identity locks, Battle.net identity, cached artwork, repair queues and bulk confirmation. Injected native API only.');

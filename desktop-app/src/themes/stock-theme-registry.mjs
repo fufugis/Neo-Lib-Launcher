@@ -1,7 +1,8 @@
+import { accentInk } from './theme-colour.mjs';
 import { validateThemeManifest } from './theme-manifest.mjs';
 
 const modules = import.meta.glob('./stock/*/theme.json', { eager: true, import: 'default' });
-const assets = import.meta.glob('./stock/*/assets/*', { eager: true, query: '?url', import: 'default' });
+const assets = import.meta.glob(['./stock/*/assets/*', './previews/*.webp'], { eager: true, query: '?url', import: 'default' });
 const manifests = new Map();
 const customThemes = new Map();
 for (const [file, manifest] of Object.entries(modules).sort(([a], [b]) => a.localeCompare(b))) {
@@ -12,6 +13,11 @@ for (const [file, manifest] of Object.entries(modules).sort(([a], [b]) => a.loca
 }
 
 export const STOCK_THEME_IDS = Object.freeze([...manifests.keys()]);
+export function themePreviewUrl(id) {
+  if (manifests.has(id)) return assets[`./previews/${id}.webp`];
+  const layer = customThemeManifest(id)?.layers?.atmosphere;
+  return customThemeAssetUrl(id, layer?.type === 'image' ? layer.asset : layer?.reducedMotionAsset);
+}
 export function stockThemeManifest(id) { return manifests.get(id) || null; }
 export function setCustomThemes(items) {
   customThemes.clear();
@@ -72,5 +78,8 @@ export function applyStockThemePalette(element, id) {
 export function themePaletteStyle(id) {
   const manifest = customThemeManifest(id) || stockThemeManifest(id) || stockThemeManifest('synthwave');
   if (!manifest) return {};
-  return Object.fromEntries(Object.entries(CSS_TOKEN_KEYS).map(([key, cssName]) => [cssName, (manifest.palette[key] || manifest.panels[key]).join(' ')]));
+  const tokens = Object.fromEntries(Object.entries(CSS_TOKEN_KEYS).map(([key, cssName]) => [cssName, (manifest.palette[key] || manifest.panels[key]).join(' ')]));
+  tokens['--on-accent'] = accentInk(manifest.palette.accent);
+  tokens['--on-accent-2'] = accentInk(manifest.palette.accent2);
+  return tokens;
 }

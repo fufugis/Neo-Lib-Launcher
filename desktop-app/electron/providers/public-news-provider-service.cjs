@@ -1,6 +1,7 @@
+const { createBoundedCache } = require('../bounded-cache.cjs');
 function createPublicNewsProviderService({ searchDuckDuckGo, searchGoogle, normalization, now = Date.now, cacheMs = 21600000 }) {
   if (typeof searchDuckDuckGo !== 'function' || typeof searchGoogle !== 'function' || !normalization) throw new TypeError('createPublicNewsProviderService requires search and normalization dependencies.');
-  const cache = new Map();
+  const cache = createBoundedCache({ maxEntries: 320, maxBytes: 4 * 1024 * 1024, ttlMs: cacheMs, now });
   function cacheKey(game = {}, cutoffMs = 0) {
     const windowDays = Math.max(1, Math.round((now() - Number(cutoffMs || now())) / 86400000));
     return `${game.id || game.name}|${game.name}|${game.website || ''}|${game.launcher || game.source || ''}|${windowDays}`;

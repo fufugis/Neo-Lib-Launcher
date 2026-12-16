@@ -61,7 +61,9 @@ export default function AppModalLayer({ context }) {
     wizardAutoScan,
     settings,
     showSettings,
-    onOpenModules,
+    currentPlayingGame,
+    nativePlayingId,
+    settingsLinks,
     setShowSettings,
     exportLibraryBackup,
     importLibraryBackup,
@@ -198,7 +200,7 @@ export default function AppModalLayer({ context }) {
         onImportRoms={importRetroGames}
         onRetroMetadataApply={updateGame}
         retroProfiles={settings.retroProfiles || []}
-        existingExePaths={(library.games || []).map((g) => g.exePath).filter(Boolean)}
+        existingExePaths={showWizard ? (library.games || []).map((g) => g.exePath).filter(Boolean) : []}
         existingGames={library.games || []}
         maintenanceGames={maintenanceGames || []} onRemoveMissingGames={removeMissingGames} onRelocateMissingGame={relocateMissingGame}
         retroVisibleGames={retroVisibleGames || []}
@@ -208,7 +210,7 @@ export default function AppModalLayer({ context }) {
         aiModel={settings.aiModel || 'gemini-2.5-flash'}
       />
       <SettingsRecoveryBoundary open={showSettings} onClose={() => setShowSettings(false)} onReportBug={() => openFeedback('bug')}>
-        <SettingsModal onOpenModules={onOpenModules} open={showSettings} onClose={() => setShowSettings(false)} settings={settings} setSettings={persistSettings} onShowChangelog={() => setChangelogOpen(true)} currentVersion={appVersion} library={library} onExportLibrary={exportLibraryBackup} onImportLibrary={importLibraryBackup} onResetLibrary={resetLibraryGames} onConfirmCategoryRemoval={confirmCategoryRemoval} onRemoveCategories={removeCategoriesById} />
+        <SettingsModal {...settingsLinks} playingGame={currentPlayingGame} nativePlayingId={nativePlayingId} open={showSettings} onClose={() => setShowSettings(false)} settings={settings} setSettings={persistSettings} onShowChangelog={() => setChangelogOpen(true)} currentVersion={appVersion} library={library} onExportLibrary={exportLibraryBackup} onImportLibrary={importLibraryBackup} onResetLibrary={resetLibraryGames} onConfirmCategoryRemoval={confirmCategoryRemoval} onRemoveCategories={removeCategoriesById} />
       </SettingsRecoveryBoundary>
       <ThemeStudioModal open={themeStudioOpen} onClose={() => setThemeStudioOpen(false)} settings={settings} setSettings={persistSettings} installedCustomThemes={installedCustomThemes} refreshCustomThemes={refreshCustomThemes} />
       <MascotCenterModal open={mascotCenterOpen} onClose={() => setMascotCenterOpen(false)} settings={settings} setSettings={persistSettings} />
@@ -280,7 +282,7 @@ export default function AppModalLayer({ context }) {
         open={categoryManagerOpen}
         onClose={() => setCategoryManagerOpen(false)}
         categories={currentCats}
-        games={toolsLibraryView(library).games}
+        games={categoryManagerOpen ? toolsLibraryView(library).games : []}
         onCreate={() => { setCategoryManagerOpen(false); setCatModal({ open: true, initial: null }); }}
         onEdit={(category) => { setCategoryManagerOpen(false); setCatModal({ open: true, initial: category }); }}
         onDelete={requestDeleteCategory}
@@ -355,19 +357,14 @@ export default function AppModalLayer({ context }) {
           if (g) await applyAcceptedMetadata(g, patch);
           if (metadataRepairQueue.active) advanceMetadataRepairQueue('repaired');
         }}
-        onTryAgain={async () => {
-          // v1.2.0: refetch from accept-preview now opens the unified
-          // multi-source picker. User-driven, no more black-box auto cycle.
+        onTryAgain={async (query) => {
           const g = acceptPreview.game;
           if (!g) return;
           setAcceptPreview({ open: false, game: null, proposed: null, busy: false });
-          setFetchPickerGame(g);
+          setFetchPickerGame(query ? { ...g, metadataQuery:query } : g);
         }}
       />
 
-      {/* Unified multi-source metadata picker — v1.2.0
-          One modal handles: Re-fetch from GameDetail, Try again from
-          Accept preview, and Wizard refetch. */}
       <FetchSourcePicker
         open={!!fetchPickerGame}
         game={fetchPickerGame}
@@ -389,7 +386,7 @@ export default function AppModalLayer({ context }) {
         }}
       />
 
-      <TidyUpModal
+      {tidyOpen && <TidyUpModal
         open={tidyOpen} suspended={Boolean(refreshReview)}
         games={library.games || []} reviewMode={tidyReviewMode}
         onDelete={(id) => removeGame(id)}
@@ -397,7 +394,7 @@ export default function AppModalLayer({ context }) {
         onRepairMetadata={beginMetadataRepairQueue}
         onFixArtwork={(game) => { setRefreshReview({ games: [game], index: 0, field: 'cover', options: { query: game.name, steamGridDbKey: settings.steamGridDbKey || '' } }); }} onRefreshMetadata={(game) => { setRefreshReview({ games: [game], index: 0, field: 'all-locked', options: { query: game.name } }); }}
         onClose={() => setTidyOpen(false)}
-      />
+      />}
       <PostPlayRatingModal
         game={ratingPromptGame?.game || null}
         seconds={ratingPromptGame?.seconds || 0}
@@ -513,9 +510,12 @@ export default function AppModalLayer({ context }) {
         onSkip={refreshReview.games.length > 1 ? () => setRefreshReview(review => review.index + 1 < review.games.length ? { ...review, index: review.index + 1 } : null) : null}
         onApply={async patch => {
           const game = refreshReview.games[refreshReview.index];
-          updateGame(game.id, refreshReview.field === 'all-locked' ? { ...patch, metadataFetchedAt: Date.now() } : patch);
-          notify(`Saved selected ${refreshReview.field === 'all-locked' ? 'metadata' : refreshReview.field} · ${game.name}`);
-          setRefreshReview(review => review.index + 1 < review.games.length ? { ...review, index: review.index + 1 } : null);
+          if (refreshReview.field === 'all-locked') await applyAcceptedMetadata(game, patch, { cache:false });
+          else {
+            updateGame(game.id, patch);
+            notify(`Saved selected ${refreshReview.field} · ${game.name}`);
+          }
+          setRefreshReview(review => review !== refreshReview ? review : review.index + 1 < review.games.length ? { ...review, index: review.index + 1 } : null);
         }}
       />}
       <TroubleshootModal
@@ -544,7 +544,7 @@ export default function AppModalLayer({ context }) {
 
       <WelcomeModal open={firstRunPhase === 'welcome'} improve={improveNeolib} onImprove={setImproveNeolib} busy={welcomeBusy} error={welcomeError} onChoose={chooseFirstRun} onTutorial={startFirstRunTutorial} />
 
-      <AutoSortModal
+      {autoSortOpen && <AutoSortModal
         open={autoSortOpen}
         games={visibleGames}
         categories={currentCats}
@@ -553,7 +553,7 @@ export default function AppModalLayer({ context }) {
         onUndo={undoAutoSort}
         hasUndo={!!autoSortUndo}
         onRefetchMissing={refetchMissingGenres}
-      />
+      />}
 
       <DonateModal open={donateOpen} onClose={() => setDonateOpen(false)} />
 

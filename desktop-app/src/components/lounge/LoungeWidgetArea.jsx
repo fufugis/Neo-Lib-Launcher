@@ -1,7 +1,7 @@
 import React from 'react';
 import HomeHub from '../HomeHub';
 import LoungeBrowserStage from './LoungeBrowserStage';
-import { loungePanelRects, loungeWidgetTopBoundary } from './lounge-widget-layout.mjs';
+import { loungeCardShift, loungePanelRects, loungeWidgetTopBoundary } from './lounge-widget-layout.mjs';
 
 // Selecting carousel games must not restart Home feeds or redraw widget content.
 const ImportedHomeWidgets = React.memo(function ImportedHomeWidgets({ games, ids, onSelect, resting, favoriteIds, filters, onFiltersChange, calendarPreferences, onCalendarPreferencesChange }) {
@@ -22,7 +22,7 @@ export default function LoungeWidgetArea({ game, index, total, preferences, upda
     const browser = element.closest('.lounge-browser');
     const shelf = browser.querySelector('.lounge-browser-shelf');
     const main = browser.closest('.lounge-main-content');
-    const controls = [...main.querySelectorAll('.lounge-browse-dock button, .lounge-scene-shortcuts button, .lounge-hints-toggle, #lounge-control-guide, [data-lounge-collapse-games]')];
+    const controls = [...main.querySelectorAll('.lounge-browse-dock button, [data-lounge-collapse-games]')];
     const sync = () => {
       const rect = element.getBoundingClientRect();
       const browserRect = browser.getBoundingClientRect();
@@ -39,9 +39,10 @@ export default function LoungeWidgetArea({ game, index, total, preferences, upda
       const obstacles = bottom && card ? [-2, -1, 0, 1, 2].map(distance => {
         const scale = distance === 0 ? Math.max(1.03, preferences.selectedGameScale / 100 + 0.09) : Math.abs(distance) === 1 ? 1.22 : 1.11;
         const halfWidth = card.offsetWidth * scale / 2;
-        return { left: centre + distance * pitch - halfWidth, right: centre + distance * pitch + halfWidth, top: Math.max(0, baseline - card.offsetHeight * scale - browserRect.top) };
+        const x = centre + distance * pitch + card.offsetWidth * loungeCardShift(distance, preferences.selectedGameScale) / 100;
+        return { left: x - halfWidth, right: x + halfWidth, top: Math.max(0, baseline - card.offsetHeight * scale - browserRect.top) };
       }) : [];
-      const top = horizontal ? bottom ? 0 : Math.max(0, shelf.getBoundingClientRect().bottom - browserRect.top + 16) : 0;
+      const top = horizontal ? bottom ? 0 : Math.max(0, baseline - browserRect.top + 16) : 0;
       const ceiling = bottom ? Math.min(window.innerHeight - 16, cardCeiling) : Math.min(window.innerHeight - 16, browserRect.bottom);
       const available = Math.max(0, ceiling - (horizontal ? browserRect.top + top : rect.top));
       const width = horizontal ? browser.clientWidth : element.clientWidth;

@@ -240,7 +240,10 @@ assert.equal(LIBRARY_FONT_OPTIONS.length, 5);
 assert.equal(libraryFontFamily('georgia'), 'Georgia, "Times New Roman", serif');
 assert.equal(libraryFontFamily('unknown'), LIBRARY_FONT_OPTIONS[0].family);
 assert.ok(lines('src/components/library/LibraryTree.jsx') < 900, 'Library tree should remain a focused category and game-row owner');
-assert.match(libraryTreeSource, /renderForegroundPortal/);
+const actionsSource = read('src/components/library/LibraryActionMenu.jsx');
+assert.equal((libraryTreeSource.match(/<LibraryActionMenu /g) || []).length, 2, 'Game and category actions use the shared menu');
+assert.match(actionsSource, /return renderForegroundPortal\(/);
+assert.match(actionsSource, /POPUP_VIEWPORT_BOUNDS/);
 for (const testId of ['sidebar-twocol', 'section-', 'section-menu-btn-', 'game-row-', 'game-new-badge-', 'game-row-menu-', 'category-context-menu', 'pinned-strip', 'pinned-tile-']) {
   assert.match(libraryTreeSource, new RegExp(testId), `Library tree lost ${testId}`);
 }
@@ -280,7 +283,8 @@ assert.doesNotMatch(mascotSource, /flex flex-col items-end" style=\{\{ transform
 const majorMascotNoticeSource = read('src/components/MajorMascotNotice.jsx');
 assert.match(majorMascotNoticeSource, /data-testid="major-mascot-notice"/, 'Major mascot events need a dedicated readable centre-screen notice.');
 assert.match(majorMascotNoticeSource, /text-\[14px\]/, 'Major mascot event text must remain readable.');
-assert.match(appSource, /onExternalGameState[\s\S]{0,900}setExternalRestOverride\(true\)[\s\S]{0,900}showMajorMascotNotice/, 'A detected external library game must automatically enter Rest Mode and explain the transition.');
+assert.match(appSource, /onExternalGameState[\s\S]{0,900}settings\.gameRestMode === false[\s\S]{0,900}showMajorMascotNotice/, 'External play should respect Rest preferences and explain automatic Rest.');
+assert.match(appSource, /\(runningGame \|\| externalRunningGame\) && settings\.gameRestMode !== false/, 'Detected play automatically rests by default, independently of tracking.');
 assert.match(mascotSource, /candidate\.level === 'major'[\s\S]{0,260}onMajorNotice\(candidate\)/, 'Major mascot events must use the dedicated centre-screen surface.');
 const coverWallSource = read('src/components/CoverWall.jsx');
 assert.match(coverWallSource, /Math\.min\(14, Number\(density\)/, 'Wall density must allow fourteen covers across.');
@@ -356,7 +360,7 @@ assert.match(stylesSource, /\.neolib-hover-tip[\s\S]*max-height: calc\(100vh - 2
 const gameDetailSource = read('src/components/GameDetail.jsx');
 const previewInformationSource = read('src/components/preview/PreviewInformationPanels.jsx');
 assert.match(previewInformationSource, /<Building2 size=\{17\}/, 'Game Details identity icons are visibly larger than the old 13px set.');
-assert.match(previewInformationSource, /border-sky-400\/25[\s\S]*border-violet-400\/25[\s\S]*border-teal-400\/25/, 'Game Details gives each fact a restrained icon color.');
+assert.match(previewInformationSource, /text-sky-400[\s\S]*text-violet-400[\s\S]*text-teal-400[\s\S]*text-amber-400[\s\S]*text-cyan-400/, 'Game Details gives each fact a restrained icon color.');
 const previewHeroSource = read('src/components/preview/PreviewHeroTitle.jsx');
 const previewActionSource = read('src/components/preview/PreviewActionBar.jsx');
 const previewStatusSource = read('src/components/preview/PreviewStatusCards.jsx');
@@ -379,7 +383,7 @@ assert.doesNotMatch(gameDetailSource, /function GalleryBox|function MetaStrip|fu
 for (const testId of ['game-story-panel', 'game-genre-profile', 'game-media-gallery', 'game-detail-list']) {
   assert.match(previewInformationSource, new RegExp(testId), `Preview information lost ${testId}`);
 }
-assert.match(previewInformationSource, /xl:grid-cols-4/, 'Game Details must use one compact responsive row on wide windows.');
+assert.match(stylesSource, /\.preview-facts > div\s*\{[^}]*repeat\(auto-fit, minmax\(min\(100%, 165px\), 1fr\)\)/, 'Game Details must respond to available panel width, including in a custom layout.');
 assert.deepEqual(previewStoryParagraphs({ about: 'First paragraph.\n\nSecond paragraph.' }), ['First paragraph.', 'Second paragraph.']);
 const messyDescription = '<h2>EXPLORE THE TENTH WORLD</h2><p>Explore a world shrouded in mystery.</p><h2>BUILD MIGHTY HALLS</h2><p>Raise longhouses &amp; defend your base.</p><p>Play together across dangerous lands. This unfinished source fragment that</p>';
 assert.equal(cleanDescriptionText(messyDescription).endsWith('lands.'), true, 'An obviously truncated provider tail must not leak into Preview.');

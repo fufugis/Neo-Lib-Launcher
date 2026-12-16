@@ -7,6 +7,8 @@ import { OPERATION_STATUS } from '../src/state/operation-state.mjs';
 import { assignLauncherCategory, ensureLauncherCategory } from '../src/state/launcher-category-state.mjs';
 import { pickDetectedLauncher } from '../src/services/launcher-detection-workflow.mjs';
 const read = file => fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+assert.equal(launcherEntry({name:'World of Warcraft',exe:'B:/World of Warcraft/World of Warcraft Launcher.exe',installdir:'B:/World of Warcraft'},'battlenet').installDir,'B:/World of Warcraft','Scanner install folder survives import for process detection');
+assert.equal(launcherEntry({installDir:'C:/Explicit',installdir:'C:/Legacy'},'steam').installDir,'C:/Explicit');
 const wizard = read('src/components/WizardModal.jsx');
 const app = read('src/App.jsx');
 const importSource = wizard.slice(wizard.indexOf('  const importLauncherItems'), wizard.indexOf('  const scanLauncherForImport'));

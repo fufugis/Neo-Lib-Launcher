@@ -1,3 +1,4 @@
+import { usePageHidden } from '../state/use-page-hidden.mjs';
 import React from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronUp, CircleAlert, CircleCheck, Gauge, MemoryStick, RefreshCw, Rocket } from 'lucide-react';
@@ -34,7 +35,7 @@ const STATUS = {
 
 // The status rail may sit over artwork, texture, or a bright Mid theme. Keep
 // green/amber/red health text crisp without changing the intended state colour.
-const HEALTH_TEXT_SHADOW = '0 1px 2px rgba(0, 0, 0, 0.82)';
+const HEALTH_TEXT_SHADOW = 'var(--health-shadow, 0 1px 2px rgba(0, 0, 0, 0.65))';
 
 /** Full-width Library footer overlay. It intentionally sits above the game rows. */
 export default function SystemHealthBar({ resting = false, runningGameName = '', restReason = '', games = [], onStatusChange, openRequest = 0 }) {
@@ -44,14 +45,16 @@ export default function SystemHealthBar({ resting = false, runningGameName = '',
   const [failed, setFailed] = React.useState(false);
   const [loading, setLoading] = React.useState(false);
   const refreshingRef = React.useRef(false);
+  const lastRead = React.useRef(0);
 
   const refresh = React.useCallback(async ({ manual = false } = {}) => {
-    if (refreshingRef.current) return;
+    if (refreshingRef.current || (!manual && Date.now() - lastRead.current < POLL_INTERVAL_MS - 100)) return;
     if (!window.api?.getSystemHealth) {
       setFailed(true);
       return;
     }
     refreshingRef.current = true;
+    lastRead.current = Date.now();
     if (manual) setLoading(true);
     try {
       const result = await window.api.getSystemHealth();
@@ -70,12 +73,13 @@ export default function SystemHealthBar({ resting = false, runningGameName = '',
     }
   }, []);
 
+  const pageHidden = usePageHidden();
   React.useEffect(() => {
-    if (resting) return undefined;
+    if (resting || pageHidden) return undefined;
     refresh();
     const timer = window.setInterval(refresh, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [refresh, resting]);
+  }, [refresh, resting, pageHidden]);
 
   const state = resting ? 'resting' : (failed ? 'checking' : readiness(health));
   const config = STATUS[state];
@@ -129,7 +133,7 @@ export default function SystemHealthBar({ resting = false, runningGameName = '',
           type="button" onClick={() => setOpen((value) => !value)} aria-expanded={open}
           className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-left transition-colors hover:bg-[rgb(var(--surface)/0.68)]" title="Open Game Ready details"
         >
-          <span className={`flex shrink-0 items-center gap-2 text-[11px] font-black tracking-[0.13em] ${pulseClass}`} style={{ color: config.color, textShadow: HEALTH_TEXT_SHADOW }}><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: config.color, boxShadow: `0 0 10px ${config.color}` }} />{config.title}</span>
+          <span className={`flex shrink-0 items-center gap-2 text-[11px] font-black tracking-[0.13em] ${pulseClass}`} style={{ color: `var(--health-${state}, ${config.color})`, textShadow: HEALTH_TEXT_SHADOW }}><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: config.color, boxShadow: `0 0 10px ${config.color}` }} />{config.title}</span>
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted">{resting ? <span className="truncate">{restReason || (runningGameName ? `${runningGameName} is running · background work paused` : 'Background work paused')}</span> : <><span className="whitespace-nowrap">CPU <UsageText level={cpuLevel} value={health?.cpuPercent} /></span><span className="hidden text-muted/45 min-[260px]:inline">·</span><span className="whitespace-nowrap">RAM <UsageText level={ramLevel} value={health?.ramPercent} /></span></>}</span>
           <ChevronUp size={15} className={`shrink-0 text-muted transition-transform ${open ? '' : 'rotate-180'}`} />
         </button>
@@ -143,7 +147,8 @@ export default function SystemHealthBar({ resting = false, runningGameName = '',
 function UsageText({ level, value }) {
   const colors = { low: 'text-emerald-400', medium: 'text-amber-300', high: 'text-red-400', checking: 'text-muted' };
   const labels = { low: 'Low', medium: 'Medium', high: 'High', checking: 'Checking' };
-  return <span className={`font-bold ${colors[level]}`} style={{ textShadow: HEALTH_TEXT_SHADOW }}>{labels[level]}{Number.isFinite(value) ? ` (${value}%)` : ''}</span>;
+  const tone = { low: 'ready', medium: 'check', high: 'high', checking: 'checking' }[level];
+  return <span className={`font-bold ${colors[level]}`} style={{ color: `var(--health-${tone}, ${STATUS[tone].color})`, textShadow: HEALTH_TEXT_SHADOW }}>{labels[level]}{Number.isFinite(value) ? ` (${value}%)` : ''}</span>;
 }
 
 function Metric({ icon, label, value, level, detail = '' }) {

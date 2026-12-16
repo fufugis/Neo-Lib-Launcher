@@ -3,6 +3,7 @@ export function launcherEntry(item, kind) {
     name: item.name || 'Unnamed game',
     exePath: item.exe || item.launchExe || item.exePath || item.installdir || item.launchUrl,
     launchUrl: item.launchUrl, launchArgs: item.launchArgs || '',
+    installDir: item.installDir || item.installdir || '',
     launcher: kind, source: `${kind}-import`,
     // Other launchers' app IDs must never be interpreted as Steam IDs.
     appid: kind === 'steam' ? item.appid : undefined,

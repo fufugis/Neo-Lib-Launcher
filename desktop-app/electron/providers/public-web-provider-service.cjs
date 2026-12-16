@@ -98,7 +98,7 @@ function createPublicWebProviderService({ httpGetText, cleanSearchTerm, cleanTit
     return google.length ? google : searchBing(query);
   };
 
-  const compact = value => String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const compact = value => String(value || '').toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu, '');
   const gameTitleVariants = value => {
     const original = cleanSearchTerm(value);
     if (!original) return [];

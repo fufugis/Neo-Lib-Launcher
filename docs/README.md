@@ -28,19 +28,14 @@ Start with the [product overview](../README.md) or the
 - [Active work queue](../WORK_QUEUE.md) and [progress evidence](../PROGRESS.md)
 - [Architecture ownership](../ARCHITECTURE_OWNERSHIP.md)
 - [Release hardening](../RELEASE_HARDENING.md)
-- [1.8.8 release notes](../RELEASE_NOTES_v1.8.8.md)
-- [1.8.8 Windows acceptance record](../WINDOWS_ACCEPTANCE_V1.8.8.md)
+- [Release notes](../NEWS_CHANGELOG.md)
+- [Windows acceptance record](WINDOWS_ACCEPTANCE.md)
 - [News publishing](../NEWS_PUBLISHING.md)
 - [Feedback relay](../desktop-app/cloudflare-relay/README.md)
 - [Private usage dashboard](../admin/usage-dashboard/README.md)
 - [Usage reporting operator checklist](USAGE_PRIVACY_OPERATOR.md)
 - [Usage processing record](USAGE_PROCESSING_RECORD.md)
 
-## Historical material
+## History
 
-[Old planning snapshots](archive/README.md) are kept separately from the active
-queue. Versioned release notes and Windows acceptance records stay at their
-original repository-root paths so existing release links remain valid.
-
-Source-folder READMEs document their own boundaries or asset provenance; they are
-not duplicates of the product overview.
+[Earlier notes, release checks and planning documents](archive/README.md) are linked to their original Git snapshots.
